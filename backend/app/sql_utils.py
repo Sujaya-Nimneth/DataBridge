@@ -120,3 +120,16 @@ def qualify_table(engine: Engine, schema: str | None, table: str) -> str:
     if not schema:
         return quoted_table
     return f"{quote_identifier(engine, schema)}.{quoted_table}"
+
+
+_CREDENTIAL_PATTERN = re.compile(
+    r"(?://\S+:\S+@|password\s*[:=]\s*\S+|user\s*[:=]\s*\S+|@\[[^\]]+\])",
+    re.IGNORECASE,
+)
+
+
+def safe_connection_error(raw: str, *, fallback: str = "unable to reach the database") -> str:
+    """Reduce a driver or worker exception to a shareable, credential-free reason."""
+    first_line = (raw or "").strip().splitlines()[0] if raw else ""
+    cleaned = _CREDENTIAL_PATTERN.sub("[redacted]", first_line)
+    return cleaned[:200] or fallback

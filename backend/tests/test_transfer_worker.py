@@ -386,6 +386,40 @@ def test_cancel_during_transfer_discards_staged_data(worker_env):
     assert any("discarded" in m for m in messages)
 
 
+def test_pre_cancelled_job_is_not_revived_by_worker(worker_env):
+    seed_source_db(worker_env, 10)
+    job_id = create_job(worker_env, status=TransferStatus.CANCELLED)
+
+    result = execute_transfer.apply(args=[job_id])
+
+    assert result.successful()
+    assert result.result["status"] == "cancelled"
+    assert fetch_job_row(worker_env, job_id)["status"] == "cancelled"
+    assert target_tables(worker_env) == set()
+
+
+def test_worker_failure_scrubs_dsn_credentials_from_error_and_logs(worker_env, monkeypatch):
+    seed_source_db(worker_env, 5)
+    job_id = create_job(worker_env)
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError(
+            "FATAL: auth failed (postgresql://appuser:sup3rsecret@db.internal:5432/prod)"
+        )
+
+    monkeypatch.setattr(transfer_tasks, "_create_remote_engine", boom)
+
+    result = execute_transfer.apply(args=[job_id])
+
+    assert result.failed()
+    job_row = fetch_job_row(worker_env, job_id)
+    assert job_row["status"] == "failed"
+    assert "sup3rsecret" not in job_row["error_message"]
+    assert "[redacted]" in job_row["error_message"]
+    logs = fetch_logs(worker_env, job_id)
+    assert all("sup3rsecret" not in entry["message"] for entry in logs)
+
+
 # --- Helpers ---
 
 

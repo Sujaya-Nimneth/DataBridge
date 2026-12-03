@@ -36,6 +36,8 @@ from app.security import decrypt_value
 from app.sql_utils import (
     qualify_table,
     quote_identifier,
+    safe_connection_error,
+    validate_filter_query,
     validate_identifier,
 )
 from app.workers.celery_app import celery_app
@@ -339,13 +341,25 @@ def execute_transfer(self, job_id: str):
         if not job:
             raise ValueError(f"Transfer job {job_id} not found")
 
-        # Update status to running
-        _set_status(
-            app_session,
-            job_id,
-            TransferStatus.RUNNING,
-            started_at=datetime.now(UTC),
+        # Claim only pending/running jobs so a pre-cancelled job is never revived.
+        claimed = app_session.execute(
+            text(
+                "UPDATE transfer_jobs "
+                "SET status = 'running', started_at = COALESCE(started_at, :now) "
+                "WHERE id = :id AND status IN ('pending', 'running')"
+            ),
+            {"id": job_id, "now": datetime.now(UTC)},
         )
+        app_session.commit()
+        if not cast("CursorResult", claimed).rowcount:
+            _add_log(
+                app_session,
+                job_id,
+                LogLevel.WARNING,
+                f"Skipping execution because transfer is already '{job['status']}'",
+            )
+            return {"status": job["status"], "transferred_rows": job["transferred_rows"] or 0}
+
         _add_log(app_session, job_id, LogLevel.INFO, "Transfer started")
 
         # Load connection details
@@ -404,13 +418,14 @@ def execute_transfer(self, job_id: str):
         source_table = job["source_table"]
         target_table = job["target_table"]
 
-        # Identifiers become part of the SQL text: validate before any use.
+        # Identifiers and filter_query become part of SQL text: validate before any use.
         validate_identifier(source_table, "source_table")
         validate_identifier(target_table, "target_table")
         if source_schema:
             validate_identifier(source_schema, "source_schema")
         if target_schema:
             validate_identifier(target_schema, "target_schema")
+        safe_filter = validate_filter_query(job["filter_query"])
 
         # Get source table info
         source_inspector = inspect(source_engine)
@@ -421,8 +436,8 @@ def execute_transfer(self, job_id: str):
         # Get total row count
         with source_engine.connect() as src_conn:
             count_sql = f"SELECT COUNT(*) FROM {src_qualified}"
-            if job["filter_query"]:
-                count_sql += f" WHERE {job['filter_query']}"
+            if safe_filter:
+                count_sql += f" WHERE {safe_filter}"
             total_rows = int(src_conn.execute(text(count_sql)).scalar() or 0)
 
         app_session.execute(
@@ -489,8 +504,8 @@ def execute_transfer(self, job_id: str):
             cols_sql = ", ".join(quote_identifier(source_engine, c) for c in select_cols)
 
             select_sql = f"SELECT {cols_sql} FROM {src_qualified}"
-            if job["filter_query"]:
-                select_sql += f" WHERE {job['filter_query']}"
+            if safe_filter:
+                select_sql += f" WHERE {safe_filter}"
 
             # Stream results
             result = src_conn.execution_options(stream_results=True).execute(text(select_sql))
@@ -596,8 +611,9 @@ def execute_transfer(self, job_id: str):
         return {"status": TransferStatus.COMPLETED.value, "transferred_rows": transferred}
 
     except Exception as e:
-        # Mark as failed — guarded, so an already-cancelled job stays cancelled.
-        error_msg = str(e)[:500]
+        # Log full detail server-side, but store only a credential-scrubbed summary.
+        logger.exception("Transfer %s failed: %s", job_id, e)
+        error_msg = safe_connection_error(str(e), fallback="Transfer failed")
         try:
             if _set_status_if(
                 app_session,
