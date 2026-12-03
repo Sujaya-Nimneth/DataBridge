@@ -95,7 +95,10 @@ class MonitoringService:
                     func.count(
                         case(
                             (
-                                DatabaseConnection.last_test_status == ConnectionStatus.SUCCESS,
+                                and_(
+                                    DatabaseConnection.is_active.is_(True),
+                                    DatabaseConnection.last_test_status == ConnectionStatus.SUCCESS,
+                                ),
                                 1,
                             )
                         )
@@ -198,7 +201,7 @@ class MonitoringService:
         if dialect == "sqlite":
             day = func.date(TransferJob.created_at)
         else:
-            day = func.date_trunc("day", TransferJob.created_at)
+            day = func.date_trunc("day", func.timezone("UTC", TransferJob.created_at))
         daily_rows = (
             await self.db.execute(
                 select(day.label("day"), func.count(TransferJob.id))
@@ -217,7 +220,7 @@ class MonitoringService:
             counts_by_day[key] = count
 
         daily_transfers = []
-        for offset in range(6, -1, -1):
+        for offset in range(7):
             key = (window_start + timedelta(days=offset)).date().isoformat()
             daily_transfers.append({"date": key, "count": counts_by_day.get(key, 0)})
 

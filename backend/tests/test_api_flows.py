@@ -1,5 +1,7 @@
 """End-to-end smoke coverage of the monitoring and transfer APIs."""
 
+from uuid import UUID
+
 import pytest
 from sqlalchemy import select
 
@@ -80,9 +82,50 @@ async def test_metrics_returns_seven_days(client, auth_headers, session_factory)
     assert response.status_code == 200
     body = response.json()
     assert len(body["daily_transfers"]) == 7
+    dates = [day["date"] for day in body["daily_transfers"]]
+    assert dates == sorted(dates), "daily_transfers must be ordered oldest to newest"
     assert sum(day["count"] for day in body["daily_transfers"]) == 1
     assert body["status_counts"]["completed"] == 1
     assert set(body["status_counts"]) == {"pending", "running", "completed", "failed", "cancelled"}
+
+
+async def test_dashboard_excludes_deactivated_connections_from_active(
+    client, auth_headers, session_factory
+):
+    from app.enums import ConnectionStatus
+
+    conn_resp = await client.post(
+        "/api/connections",
+        json={
+            "name": "TestedConn",
+            "db_type": "postgresql",
+            "host": "localhost",
+            "port": 5432,
+            "database_name": "app",
+            "username": "u",
+            "password": "p",
+        },
+        headers=auth_headers,
+    )
+    conn_id = conn_resp.json()["id"]
+
+    async with session_factory() as session:
+        row = (
+            await session.execute(
+                select(DatabaseConnection).where(DatabaseConnection.id == UUID(conn_id))
+            )
+        ).scalar_one()
+        row.last_test_status = ConnectionStatus.SUCCESS
+        await session.commit()
+
+    stats_active = (await client.get("/api/monitoring/dashboard", headers=auth_headers)).json()
+    assert stats_active["total_connections"] == 1
+    assert stats_active["active_connections"] == 1
+
+    await client.put(f"/api/connections/{conn_id}", json={"is_active": False}, headers=auth_headers)
+    stats_inactive = (await client.get("/api/monitoring/dashboard", headers=auth_headers)).json()
+    assert stats_inactive["total_connections"] == 1
+    assert stats_inactive["active_connections"] == 0
 
 
 async def test_activity_feed_includes_connection_names(client, auth_headers, session_factory):
