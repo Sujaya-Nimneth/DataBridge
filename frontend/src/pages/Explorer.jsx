@@ -2,12 +2,18 @@
  * Data explorer - schema tree, column inspector, and data preview
  */
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { connectionsAPI, discoveryAPI } from '../api/client';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { TabList } from '../components/Tabs';
 import { EmptyState, InlineError } from '../components/States';
-import { Heading } from '@astryxdesign/core/Text';
+import { formatNumber } from '../utils/format';
+import { Badge } from '@astryxdesign/core/Badge';
+import { Card } from '@astryxdesign/core/Card';
+import { HStack, VStack } from '@astryxdesign/core/Stack';
+import { Table, pixel, proportional } from '@astryxdesign/core/Table';
+import { Heading, Text } from '@astryxdesign/core/Text';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { Button } from '@astryxdesign/core/Button';
 import toast from 'react-hot-toast';
 import {
@@ -20,10 +26,53 @@ import {
   HiOutlineSearch,
 } from 'react-icons/hi';
 
-const NUMBER_FMT = new Intl.NumberFormat();
+const columnTableDefs = [
+  {
+    key: 'name',
+    header: 'Column',
+    width: proportional(2, { minWidth: 140 }),
+    renderCell: (col) => <Text weight="semibold">{col.name}</Text>,
+  },
+  {
+    key: 'type',
+    header: 'Type',
+    width: proportional(2, { minWidth: 130 }),
+    renderCell: (col) => <Text type="code">{col.type}</Text>,
+  },
+  {
+    key: 'nullable',
+    header: 'Nullable',
+    width: pixel(96),
+    renderCell: (col) =>
+      col.nullable ? <Text color="secondary">Yes</Text> : <Badge variant="warning" label="No" />,
+  },
+  {
+    key: 'keys',
+    header: 'Key',
+    width: pixel(110),
+    renderCell: (col) => (
+      <HStack gap={1}>
+        {col.is_primary_key && (
+          <Badge variant="warning" label="PK" icon={<HiOutlineKey aria-hidden="true" />} />
+        )}
+        {col.is_foreign_key && <Badge variant="info" label="FK" />}
+      </HStack>
+    ),
+  },
+  {
+    key: 'default',
+    header: 'Default',
+    width: proportional(2, { minWidth: 120 }),
+    renderCell: (col) => (
+      <Text type="code" color="secondary" maxLines={1}>
+        {col.default || '–'}
+      </Text>
+    ),
+  },
+];
 
 function formatPreviewCell(cell) {
-  if (cell === null || cell === undefined) return <span className="text-muted">null</span>;
+  if (cell === null || cell === undefined) return <Text color="secondary">null</Text>;
   if (typeof cell === 'boolean') return cell ? 'true' : 'false';
   if (typeof cell === 'object') return JSON.stringify(cell);
   return String(cell);
@@ -241,26 +290,41 @@ function Explorer() {
     }
   };
 
+  const previewColumns = useMemo(() => {
+    if (!preview?.columns) return [];
+    return preview.columns.map((col, idx) => ({
+      key: `col-${idx}`,
+      header: col,
+      width: proportional(1, { minWidth: 120 }),
+      renderCell: (row) => formatPreviewCell(row.cells[idx]),
+    }));
+  }, [preview?.columns]);
+
+  const previewRows = useMemo(() => {
+    if (!preview?.rows) return [];
+    return preview.rows.map((cells, idx) => ({ id: `${previewPage}-${idx}`, cells }));
+  }, [preview?.rows, previewPage]);
+
   if (loading) {
     return (
-      <div className="page-container">
-        <div className="loading-overlay" role="status">
-          <div className="spinner spinner-lg" aria-hidden="true"></div>
-          <span>Loading connections…</span>
-        </div>
-      </div>
+      <VStack gap={4} padding={4}>
+        <HStack justify="center" padding={8} role="status">
+          <div className="spinner spinner-lg" aria-hidden="true" />
+          <Text color="secondary">Loading connections…</Text>
+        </HStack>
+      </VStack>
     );
   }
 
   return (
-    <div className="page-container">
-      <div className="page-header">
+    <VStack gap={4} padding={4}>
+      <VStack gap={1}>
         <Heading level={1}>Data Explorer</Heading>
-        <p>Browse database structures and preview data</p>
-      </div>
+        <Text color="secondary">Browse database structures and preview data</Text>
+      </VStack>
 
       {loadFailed ? (
-        <div className="card">
+        <Card>
           <EmptyState
             icon={HiOutlineDatabase}
             title="Could not load connections"
@@ -268,9 +332,9 @@ function Explorer() {
           >
             The server did not respond. Check that the API is running.
           </EmptyState>
-        </div>
+        </Card>
       ) : connections.length === 0 ? (
-        <div className="card">
+        <Card>
           <EmptyState
             icon={HiOutlineSearch}
             title="No connections available"
@@ -278,179 +342,192 @@ function Explorer() {
           >
             Add a database connection first to start exploring data.
           </EmptyState>
-        </div>
+        </Card>
       ) : (
         <div className="explorer-layout">
           {/* Tree Sidebar */}
-          <div className="explorer-sidebar">
-            <h2 className="section-label">Database objects</h2>
-            <div className="tree-view" role="tree" aria-label="Database objects">
-              {connections.map((conn) => {
-                const connKey = `conn-${conn.id}`;
-                const isExpanded = expanded[connKey];
-                const schemas = treeData[`schemas-${conn.id}`] || [];
+          <Card padding={3}>
+            <VStack gap={2}>
+              <Heading level={2} size="sm">
+                Database objects
+              </Heading>
+              <div className="tree-view" role="tree" aria-label="Database objects">
+                {connections.map((conn) => {
+                  const connKey = `conn-${conn.id}`;
+                  const isExpanded = expanded[connKey];
+                  const schemas = treeData[`schemas-${conn.id}`] || [];
 
-                return (
-                  <div
-                    key={conn.id}
-                    className="tree-node"
-                    role="treeitem"
-                    aria-expanded={!!isExpanded}
-                  >
-                    <button
-                      type="button"
-                      className="tree-node-button"
-                      onClick={() => toggleNode(connKey, 'connection', conn)}
+                  return (
+                    <div
+                      key={conn.id}
+                      className="tree-node"
+                      role="treeitem"
+                      aria-expanded={!!isExpanded}
                     >
-                      <span className="tree-node-icon">
-                        {isExpanded ? <HiOutlineChevronDown /> : <HiOutlineChevronRight />}
-                      </span>
-                      <span className="tree-node-icon" aria-hidden="true">
-                        <HiOutlineDatabase />
-                      </span>
-                      <span className="tree-node-label">{conn.name}</span>
-                    </button>
+                      <button
+                        type="button"
+                        className="tree-node-button"
+                        onClick={() => toggleNode(connKey, 'connection', conn)}
+                      >
+                        <span className="tree-node-icon">
+                          {isExpanded ? <HiOutlineChevronDown /> : <HiOutlineChevronRight />}
+                        </span>
+                        <span className="tree-node-icon" aria-hidden="true">
+                          <HiOutlineDatabase />
+                        </span>
+                        <span className="tree-node-label">{conn.name}</span>
+                      </button>
 
-                    {isExpanded && (
-                      <div className="tree-children">
-                        {schemas.map((schema) => {
-                          const schemaKey = `schema-${conn.id}-${schema.name}`;
-                          const isSchemaExpanded = expanded[schemaKey];
-                          const tables = treeData[`tables-${conn.id}-${schema.name}`] || [];
+                      {isExpanded && (
+                        <div className="tree-children">
+                          {schemas.map((schema) => {
+                            const schemaKey = `schema-${conn.id}-${schema.name}`;
+                            const isSchemaExpanded = expanded[schemaKey];
+                            const tables = treeData[`tables-${conn.id}-${schema.name}`] || [];
 
-                          return (
-                            <div
-                              key={schema.name}
-                              className="tree-node"
-                              role="treeitem"
-                              aria-expanded={!!isSchemaExpanded}
-                            >
-                              <button
-                                type="button"
-                                className="tree-node-button"
-                                onClick={() =>
-                                  toggleNode(schemaKey, 'schema', {
-                                    connId: conn.id,
-                                    schema: schema.name,
-                                  })
-                                }
+                            return (
+                              <div
+                                key={schema.name}
+                                className="tree-node"
+                                role="treeitem"
+                                aria-expanded={!!isSchemaExpanded}
                               >
-                                <span className="tree-node-icon">
-                                  {isSchemaExpanded ? (
-                                    <HiOutlineChevronDown />
-                                  ) : (
-                                    <HiOutlineChevronRight />
-                                  )}
-                                </span>
-                                <span className="tree-node-label">
-                                  {schema.name}{' '}
-                                  <span className="text-muted text-xs">({schema.table_count})</span>
-                                </span>
-                              </button>
+                                <button
+                                  type="button"
+                                  className="tree-node-button"
+                                  onClick={() =>
+                                    toggleNode(schemaKey, 'schema', {
+                                      connId: conn.id,
+                                      schema: schema.name,
+                                    })
+                                  }
+                                >
+                                  <span className="tree-node-icon">
+                                    {isSchemaExpanded ? (
+                                      <HiOutlineChevronDown />
+                                    ) : (
+                                      <HiOutlineChevronRight />
+                                    )}
+                                  </span>
+                                  <span className="tree-node-label">
+                                    {schema.name}{' '}
+                                    <span className="text-muted text-xs">
+                                      ({schema.table_count})
+                                    </span>
+                                  </span>
+                                </button>
 
-                              {isSchemaExpanded && (
-                                <div className="tree-children">
-                                  {tables.map((table) => {
-                                    const isSelected =
-                                      selectedTable?.connId === conn.id &&
-                                      selectedTable?.schema === schema.name &&
-                                      selectedTable?.tableName === table.name;
+                                {isSchemaExpanded && (
+                                  <div className="tree-children">
+                                    {tables.map((table) => {
+                                      const isSelected =
+                                        selectedTable?.connId === conn.id &&
+                                        selectedTable?.schema === schema.name &&
+                                        selectedTable?.tableName === table.name;
 
-                                    return (
-                                      <div key={table.name} className="tree-node">
-                                        <button
-                                          type="button"
-                                          className={`tree-node-button ${isSelected ? 'selected' : ''}`}
-                                          aria-current={isSelected ? 'true' : undefined}
-                                          onClick={() =>
-                                            selectTable(conn.id, schema.name, table.name, conn.name)
-                                          }
-                                        >
-                                          <span
-                                            className="tree-node-icon"
-                                            style={{
-                                              color:
-                                                table.type === 'view'
-                                                  ? 'var(--color-info)'
-                                                  : 'var(--color-text-tertiary)',
-                                            }}
+                                      return (
+                                        <div key={table.name} className="tree-node">
+                                          <button
+                                            type="button"
+                                            className={`tree-node-button ${isSelected ? 'selected' : ''}`}
+                                            aria-current={isSelected ? 'true' : undefined}
+                                            onClick={() =>
+                                              selectTable(
+                                                conn.id,
+                                                schema.name,
+                                                table.name,
+                                                conn.name,
+                                              )
+                                            }
                                           >
-                                            {table.type === 'view' ? (
-                                              <HiOutlineEye />
-                                            ) : (
-                                              <HiOutlineTable />
-                                            )}
-                                          </span>
-                                          <span className="tree-node-label">{table.name}</span>
-                                        </button>
-                                      </div>
-                                    );
-                                  })}
-                                  {loadingNodes[schemaKey] ? (
-                                    <div
-                                      className="text-muted text-sm"
-                                      style={{ padding: '8px 32px' }}
-                                    >
-                                      Loading tables…
-                                    </div>
-                                  ) : nodeErrors[schemaKey] ? (
-                                    <div
-                                      className="form-error text-sm"
-                                      style={{ padding: '8px 32px' }}
-                                    >
-                                      {nodeErrors[schemaKey]}
-                                    </div>
-                                  ) : (
-                                    tables.length === 0 && (
+                                            <span
+                                              className="tree-node-icon"
+                                              style={{
+                                                color:
+                                                  table.type === 'view'
+                                                    ? 'var(--color-info)'
+                                                    : 'var(--color-text-tertiary)',
+                                              }}
+                                            >
+                                              {table.type === 'view' ? (
+                                                <HiOutlineEye />
+                                              ) : (
+                                                <HiOutlineTable />
+                                              )}
+                                            </span>
+                                            <span className="tree-node-label">{table.name}</span>
+                                          </button>
+                                        </div>
+                                      );
+                                    })}
+                                    {loadingNodes[schemaKey] ? (
                                       <div
                                         className="text-muted text-sm"
                                         style={{ padding: '8px 32px' }}
                                       >
-                                        No tables found
+                                        Loading tables…
                                       </div>
-                                    )
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                        {loadingNodes[connKey] ? (
-                          <div className="text-muted text-sm" style={{ padding: '8px 24px' }}>
-                            Loading schemas…
-                          </div>
-                        ) : nodeErrors[connKey] ? (
-                          <div className="form-error text-sm" style={{ padding: '8px 24px' }}>
-                            {nodeErrors[connKey]}
-                          </div>
-                        ) : (
-                          schemas.length === 0 && (
+                                    ) : nodeErrors[schemaKey] ? (
+                                      <div
+                                        className="form-error text-sm"
+                                        style={{ padding: '8px 32px' }}
+                                      >
+                                        {nodeErrors[schemaKey]}
+                                      </div>
+                                    ) : (
+                                      tables.length === 0 && (
+                                        <div
+                                          className="text-muted text-sm"
+                                          style={{ padding: '8px 32px' }}
+                                        >
+                                          No tables found
+                                        </div>
+                                      )
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                          {loadingNodes[connKey] ? (
                             <div className="text-muted text-sm" style={{ padding: '8px 24px' }}>
-                              No schemas found
+                              Loading schemas…
                             </div>
-                          )
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+                          ) : nodeErrors[connKey] ? (
+                            <div className="form-error text-sm" style={{ padding: '8px 24px' }}>
+                              {nodeErrors[connKey]}
+                            </div>
+                          ) : (
+                            schemas.length === 0 && (
+                              <div className="text-muted text-sm" style={{ padding: '8px 24px' }}>
+                                No schemas found
+                              </div>
+                            )
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </VStack>
+          </Card>
 
           {/* Main Content */}
           <div className="explorer-main">
             {selectedTable ? (
-              <>
-                <div className="card">
-                  <div className="card-header">
-                    <div>
-                      <div className="card-title">
+              <Card>
+                <VStack gap={4}>
+                  <HStack justify="between" align="center" wrap="wrap" gap={3}>
+                    <VStack gap={0.5}>
+                      <Heading level={2}>
                         {selectedTable.connName} / {selectedTable.schema} /{' '}
                         {selectedTable.tableName}
-                      </div>
-                      <div className="card-subtitle">{columns.length} columns</div>
-                    </div>
+                      </Heading>
+                      <Text type="supporting" color="secondary">
+                        {columns.length} columns
+                      </Text>
+                    </VStack>
                     <Button
                       label="Transfer this table"
                       variant="primary"
@@ -459,7 +536,7 @@ function Explorer() {
                         navigate('/transfers', { state: { sourceTable: selectedTable } })
                       }
                     />
-                  </div>
+                  </HStack>
 
                   <TabList
                     tabs={[
@@ -476,91 +553,61 @@ function Explorer() {
 
                   {activeTab === 'columns' && (
                     <div
-                      className="data-table-wrapper"
                       role="tabpanel"
                       id="explorer-panel-columns"
                       aria-labelledby="explorer-columns"
                     >
-                      <table className="data-table">
-                        <thead>
-                          <tr>
-                            <th>Column</th>
-                            <th>Type</th>
-                            <th>Nullable</th>
-                            <th>Key</th>
-                            <th>Default</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {columns.map((col) => (
-                            <tr key={col.name}>
-                              <td>
-                                <span style={{ fontWeight: '600' }}>{col.name}</span>
-                              </td>
-                              <td>
-                                <span className="font-mono text-sm">{col.type}</span>
-                              </td>
-                              <td>
-                                {col.nullable ? (
-                                  <span className="text-muted">Yes</span>
-                                ) : (
-                                  <span style={{ color: 'var(--color-warning)' }}>No</span>
-                                )}
-                              </td>
-                              <td>
-                                {col.is_primary_key && (
-                                  <span className="badge badge-warning">
-                                    <HiOutlineKey /> PK
-                                  </span>
-                                )}
-                                {col.is_foreign_key && <span className="badge badge-info">FK</span>}
-                              </td>
-                              <td className="text-muted font-mono text-sm">{col.default || '–'}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                      <Table
+                        data={columns}
+                        columns={columnTableDefs}
+                        idKey="name"
+                        density="compact"
+                        dividers="rows"
+                        hasHover
+                      />
                     </div>
                   )}
 
                   {activeTab === 'preview' && (
-                    <div
+                    <VStack
+                      gap={3}
                       role="tabpanel"
                       id="explorer-panel-preview"
                       aria-labelledby="explorer-preview"
                     >
                       <form
-                        className="flex gap-2 mb-4"
-                        style={{ alignItems: 'center', marginBottom: '12px' }}
                         onSubmit={(e) => {
                           e.preventDefault();
                           setAppliedFilter(filterInput);
                           loadPreview(1, filterInput);
                         }}
                       >
-                        <input
-                          id="input-preview-filter"
-                          className="form-input font-mono"
-                          aria-label="Filter WHERE clause"
-                          placeholder="Optional WHERE filter, e.g. status = 'active'"
-                          spellCheck={false}
-                          autoComplete="off"
-                          value={filterInput}
-                          onChange={(e) => setFilterInput(e.target.value)}
-                        />
-                        <Button label="Apply" variant="secondary" size="sm" type="submit" />
-                        {(filterInput || appliedFilter) && (
-                          <Button
-                            label="Clear"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => {
-                              setFilterInput('');
-                              setAppliedFilter('');
-                              loadPreview(1, '');
-                            }}
+                        <HStack gap={2} align="center" wrap="wrap">
+                          <TextInput
+                            id="input-preview-filter"
+                            label="Filter WHERE clause"
+                            isLabelHidden
+                            placeholder="Optional WHERE filter, e.g. status = 'active'"
+                            hasSpellCheck={false}
+                            autoComplete="off"
+                            width={340}
+                            value={filterInput}
+                            onChange={(val) => setFilterInput(val)}
                           />
-                        )}
+                          <Button label="Apply" variant="secondary" size="sm" type="submit" />
+                          {(filterInput || appliedFilter) && (
+                            <Button
+                              label="Clear"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                setFilterInput('');
+                                setAppliedFilter('');
+                                loadPreview(1, '');
+                              }}
+                            />
+                          )}
+                        </HStack>
                       </form>
 
                       {previewError && (
@@ -571,21 +618,18 @@ function Explorer() {
                       )}
 
                       {previewLoading ? (
-                        <div className="loading-overlay" role="status">
-                          <div className="spinner spinner-lg" aria-hidden="true"></div>
-                          <span>Loading preview…</span>
-                        </div>
+                        <HStack justify="center" padding={6} role="status">
+                          <div className="spinner spinner-lg" aria-hidden="true" />
+                          <Text color="secondary">Loading preview…</Text>
+                        </HStack>
                       ) : preview ? (
-                        <>
-                          <div
-                            className="flex justify-between items-center text-sm text-muted mb-4"
-                            style={{ gap: '12px', flexWrap: 'wrap' }}
-                          >
-                            <span>
-                              Showing {preview.rows.length} of{' '}
-                              {NUMBER_FMT.format(preview.total_rows)} rows (page {preview.page})
-                            </span>
-                            <div className="flex gap-2">
+                        <VStack gap={3}>
+                          <HStack justify="between" align="center" wrap="wrap" gap={3}>
+                            <Text type="supporting" color="secondary" hasTabularNumbers>
+                              Showing {preview.rows.length} of {formatNumber(preview.total_rows)}{' '}
+                              rows (page {preview.page})
+                            </Text>
+                            <HStack gap={2}>
                               <Button
                                 label="Previous"
                                 variant="secondary"
@@ -600,48 +644,33 @@ function Explorer() {
                                 isDisabled={!preview.has_more || previewLoading}
                                 onClick={() => loadPreview(preview.page + 1, appliedFilter)}
                               />
-                            </div>
-                          </div>
-                          <div
-                            className="data-table-wrapper"
-                            style={{ maxHeight: '500px', overflowY: 'auto' }}
-                          >
-                            <table className="data-table">
-                              <thead>
-                                <tr>
-                                  {preview.columns.map((col) => (
-                                    <th key={col}>{col}</th>
-                                  ))}
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {preview.rows.map((row, i) => (
-                                  <tr key={i}>
-                                    {row.map((cell, j) => (
-                                      <td key={j}>{formatPreviewCell(cell)}</td>
-                                    ))}
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        </>
+                            </HStack>
+                          </HStack>
+                          <Table
+                            data={previewRows}
+                            columns={previewColumns}
+                            idKey="id"
+                            density="compact"
+                            dividers="rows"
+                            hasHover
+                          />
+                        </VStack>
                       ) : null}
-                    </div>
+                    </VStack>
                   )}
-                </div>
-              </>
+                </VStack>
+              </Card>
             ) : (
-              <div className="card">
+              <Card>
                 <EmptyState icon={HiOutlineSearch} title="Select a table">
                   Expand a connection in the tree to browse schemas, tables, and columns.
                 </EmptyState>
-              </div>
+              </Card>
             )}
           </div>
         </div>
       )}
-    </div>
+    </VStack>
   );
 }
 
