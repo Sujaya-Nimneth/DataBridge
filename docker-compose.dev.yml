@@ -12,7 +12,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U databridge"]
+      test: ["CMD-SHELL", "pg_isready -U databridge -d databridge"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -96,7 +96,7 @@ services:
              celery -A app.workers.celery_app beat --loglevel=info"
 
   frontend:
-    image: node:20-alpine
+    image: node:22-alpine
     working_dir: /app
     environment:
       BACKEND_URL: http://backend:8000
