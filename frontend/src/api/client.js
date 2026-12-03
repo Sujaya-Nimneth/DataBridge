@@ -147,5 +147,7 @@ export const monitoringAPI = {
 
 // Admin API (requires the admin role)
 export const adminAPI = {
-  listUsers: () => client.get('/admin/users'),
+  listUsers: (params) => client.get('/admin/users', { params }),
+  updateUser: (id, data) => client.patch(`/admin/users/${id}`, data),
+  revokeSessions: (id) => client.post(`/admin/users/${id}/revoke-sessions`),
 };

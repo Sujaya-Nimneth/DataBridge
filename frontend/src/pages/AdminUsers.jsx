@@ -9,12 +9,13 @@
  * the aria-live finding and the Back link are unchanged.
  */
 
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import toast from 'react-hot-toast';
 import { adminAPI } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { SkeletonRows, EmptyState, InlineError } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
+import Modal from '../components/Modal';
 import { Card } from '@astryxdesign/core/Card';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { VStack, HStack } from '@astryxdesign/core/Stack';
@@ -25,7 +26,7 @@ import { HiOutlineArrowLeft } from 'react-icons/hi';
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const numberFormat = new Intl.NumberFormat();
 
-const columns = [
+const buildColumns = ({ currentUserId, busyId, onAction }) => [
   {
     key: 'full_name',
     header: 'Name',
@@ -35,7 +36,7 @@ const columns = [
   {
     key: 'email',
     header: 'Email',
-    width: proportional(3, { minWidth: 265 }),
+    width: proportional(3, { minWidth: 240 }),
     renderCell: (u) => <Text color="secondary">{u.email}</Text>,
   },
   {
@@ -58,22 +59,55 @@ const columns = [
   {
     key: 'connection_count',
     header: 'Connections',
-    width: pixel(110),
+    width: pixel(104),
     align: 'end',
     renderCell: (u) => numberFormat.format(u.connection_count),
   },
   {
     key: 'transfer_count',
     header: 'Transfers',
-    width: pixel(100),
+    width: pixel(96),
     align: 'end',
     renderCell: (u) => numberFormat.format(u.transfer_count),
   },
   {
     key: 'created_at',
     header: 'Joined',
-    width: pixel(128),
+    width: pixel(120),
     renderCell: (u) => <Text color="secondary">{dateFormat.format(new Date(u.created_at))}</Text>,
+  },
+  {
+    key: 'actions',
+    header: 'Actions',
+    width: proportional(3, { minWidth: 290 }),
+    renderCell: (u) =>
+      u.id === currentUserId ? (
+        <Text color="secondary">You</Text>
+      ) : (
+        <HStack gap={2} wrap="wrap">
+          <Button
+            size="sm"
+            variant="secondary"
+            label={u.role === 'admin' ? 'Remove admin' : 'Make admin'}
+            isDisabled={busyId === u.id}
+            onClick={() => onAction(u, u.role === 'admin' ? 'demote' : 'promote')}
+          />
+          <Button
+            size="sm"
+            variant={u.is_active ? 'secondary' : 'primary'}
+            label={u.is_active ? 'Deactivate' : 'Activate'}
+            isDisabled={busyId === u.id}
+            onClick={() => onAction(u, u.is_active ? 'deactivate' : 'activate')}
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            label="Revoke sessions"
+            isDisabled={busyId === u.id}
+            onClick={() => onAction(u, 'revoke')}
+          />
+        </HStack>
+      ),
   },
 ];
 
@@ -82,6 +116,8 @@ function AdminUsers() {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [busyId, setBusyId] = useState(null);
+  const [pendingConfirm, setPendingConfirm] = useState(null);
 
   const load = async () => {
     setLoading(true);
@@ -105,6 +141,55 @@ function AdminUsers() {
     else setLoading(false);
   }, [user?.role]);
 
+  const executeAction = async (target, action) => {
+    setBusyId(target.id);
+    try {
+      if (action === 'revoke') {
+        const res = await adminAPI.revokeSessions(target.id);
+        const count = res.data?.revoked_count ?? 0;
+        toast.success(
+          `Revoked ${count} active session${count === 1 ? '' : 's'} for ${target.email}`,
+        );
+      } else {
+        const payload =
+          action === 'promote'
+            ? { role: 'admin' }
+            : action === 'demote'
+              ? { role: 'user' }
+              : action === 'deactivate'
+                ? { is_active: false }
+                : { is_active: true };
+        const res = await adminAPI.updateUser(target.id, payload);
+        setUsers((prev) => prev.map((row) => (row.id === target.id ? res.data : row)));
+        toast.success(`Updated ${target.email}`);
+      }
+      setPendingConfirm(null);
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Couldn't update user.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleAction = (target, action) => {
+    if (action === 'deactivate' || action === 'demote' || action === 'revoke') {
+      setPendingConfirm({ target, action });
+      return;
+    }
+    executeAction(target, action);
+  };
+
+  const columns = useMemo(
+    () =>
+      buildColumns({
+        currentUserId: user?.id,
+        busyId,
+        onAction: handleAction,
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [user?.id, busyId],
+  );
+
   if (user?.role !== 'admin') {
     return (
       <VStack gap={4} padding={4}>
@@ -112,11 +197,7 @@ function AdminUsers() {
         <Card>
           <EmptyState
             title="Admins only"
-            action={
-              <Link className="btn btn-secondary" to="/">
-                Back to dashboard
-              </Link>
-            }
+            action={<Button label="Back to dashboard" variant="secondary" href="/" />}
           >
             This page lists every account on the platform. Ask an admin if you need access.
           </EmptyState>
@@ -125,13 +206,38 @@ function AdminUsers() {
     );
   }
 
+  const confirmCopy =
+    pendingConfirm?.action === 'deactivate'
+      ? {
+          title: `Deactivate ${pendingConfirm.target.email}?`,
+          body: 'This prevents new sign-ins and immediately revokes all active refresh tokens.',
+          confirmLabel: 'Deactivate',
+        }
+      : pendingConfirm?.action === 'demote'
+        ? {
+            title: `Remove admin role for ${pendingConfirm.target.email}?`,
+            body: 'They will keep their connections and transfers but lose access to administration views.',
+            confirmLabel: 'Remove admin',
+          }
+        : pendingConfirm?.action === 'revoke'
+          ? {
+              title: `Revoke sessions for ${pendingConfirm.target.email}?`,
+              body: 'All active refresh tokens for this account will stop working immediately.',
+              confirmLabel: 'Revoke sessions',
+            }
+          : null;
+
   return (
     <VStack gap={4} padding={4}>
-      <div className="detail-head">
-        <Link className="btn btn-ghost btn-sm" to="/monitoring">
-          <HiOutlineArrowLeft aria-hidden="true" /> Monitoring
-        </Link>
-      </div>
+      <HStack>
+        <Button
+          label="Monitoring"
+          variant="ghost"
+          size="sm"
+          href="/monitoring"
+          icon={<HiOutlineArrowLeft aria-hidden="true" />}
+        />
+      </HStack>
 
       <HStack gap={4} align="center" justify="between">
         <VStack gap={1}>
@@ -167,6 +273,26 @@ function AdminUsers() {
           )}
         </Card>
       </section>
+
+      {pendingConfirm && confirmCopy && (
+        <Modal
+          title={confirmCopy.title}
+          onClose={() => setPendingConfirm(null)}
+          footer={
+            <>
+              <Button label="Cancel" variant="secondary" onClick={() => setPendingConfirm(null)} />
+              <Button
+                label={confirmCopy.confirmLabel}
+                variant="destructive"
+                isDisabled={busyId === pendingConfirm.target.id}
+                onClick={() => executeAction(pendingConfirm.target, pendingConfirm.action)}
+              />
+            </>
+          }
+        >
+          <Text color="secondary">{confirmCopy.body}</Text>
+        </Modal>
+      )}
     </VStack>
   );
 }
