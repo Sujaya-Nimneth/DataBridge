@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel
+from pydantic import AfterValidator, BaseModel, model_validator
 
 _IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 
@@ -38,6 +38,17 @@ class TransferCreate(BaseModel):
     column_mappings: dict[Identifier, Identifier] | None = None
     filter_query: str | None = None
     create_target_table: bool = True
+
+    @model_validator(mode="after")
+    def validate_column_mappings(self) -> "TransferCreate":
+        """Reject empty mappings or duplicate target column names."""
+        if self.column_mappings is not None:
+            if len(self.column_mappings) == 0:
+                raise ValueError("column_mappings must include at least one column when specified")
+            targets = list(self.column_mappings.values())
+            if len(set(targets)) != len(targets):
+                raise ValueError("column_mappings target column names must be unique")
+        return self
 
 
 class TransferProgress(BaseModel):

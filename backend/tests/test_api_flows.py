@@ -294,3 +294,19 @@ async def test_create_transfer_commits_job_before_celery_dispatch(
     assert body["source_connection_name"] == "SrcConn"
     assert body["target_connection_name"] == "TgtConn"
     assert seen_in_independent_session == [(body["id"], "pending")]
+
+
+async def test_transfer_create_rejects_empty_or_duplicate_column_mappings(client, auth_headers):
+    for bad_mappings in ({}, {"id": "dup", "name": "dup"}):
+        res = await client.post(
+            "/api/transfers",
+            json={
+                "source_connection_id": "00000000-0000-0000-0000-000000000001",
+                "source_table": "orders",
+                "target_connection_id": "00000000-0000-0000-0000-000000000002",
+                "target_table": "orders",
+                "column_mappings": bad_mappings,
+            },
+            headers=auth_headers,
+        )
+        assert res.status_code == 422
