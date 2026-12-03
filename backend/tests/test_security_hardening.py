@@ -24,6 +24,10 @@ def test_filter_rejects_dangerous_functions():
         "id = 1 AND WAITFOR DELAY '0:0:5'",
         "name = load_file('/etc/passwd')",
         "id = 1 AND pg_read_file('postgresql.conf') = 'x'",
+        "set_config('statement_timeout', '0', true) = '0'",
+        "pg_terminate_backend(123) = true",
+        "dblink('host=evil', 'SELECT 1') IS NOT NULL",
+        "get_lock('x', 10) = 1",
     ):
         try:
             validate_filter_query(payload)

@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     # Transfer Settings
     TRANSFER_BATCH_SIZE: int = 1000
     TRANSFER_MAX_PREVIEW_ROWS: int = 100
+    REMOTE_QUERY_TIMEOUT_MS: int = 15000
 
     # Connection Pool
     POOL_SIZE: int = 5

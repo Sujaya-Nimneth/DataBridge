@@ -14,14 +14,16 @@ the gap for anything the pattern alone would miss.
 
 import re
 
-from sqlalchemy.engine import Engine
+from sqlalchemy import text
+from sqlalchemy.engine import Connection, Engine
 
 _FORBIDDEN_KEYWORDS = re.compile(
     r"\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|copy|"
-    r"call|do|merge|vacuum|analyze|execute|commit|rollback|set|into)\b",
+    r"call|do|merge|vacuum|analyze|execute|commit|rollback|set|into|"
+    r"union|intersect|except|outfile|dumpfile|load_xml)\b",
     re.IGNORECASE,
 )
-_FORBIDDEN_TOKENS = (";", "--", "/*", "*/", "\\")
+_FORBIDDEN_TOKENS = (";", "--", "/*", "*/", "\\", "#", "$$")
 _MAX_FILTER_LENGTH = 2000
 
 # Functions that either stall the connection (DoS) or read/exfiltrate server
@@ -29,7 +31,10 @@ _MAX_FILTER_LENGTH = 2000
 _FORBIDDEN_FUNCTIONS = re.compile(
     r"\b(pg_sleep|pg_sleep_for|pg_sleep_until|sleep|benchmark|delay|"
     r"dbms_lock|dbms_pipe|pg_read_file|pg_read_binary_file|pg_ls_dir|"
-    r"pg_ls_logdir|lo_import|lo_export|load_file|readfile|sys_eval)\s*\(",
+    r"pg_ls_logdir|pg_stat_file|lo_import|lo_export|load_file|readfile|sys_eval|"
+    r"set_config|pg_terminate_backend|pg_cancel_backend|pg_advisory_lock|"
+    r"pg_advisory_xact_lock|pg_try_advisory_lock|get_lock|dblink|dblink_exec|"
+    r"query_to_xml|xmlparse)\s*\(",
     re.IGNORECASE,
 )
 # WAITFOR ... DELAY takes no parentheses; match the keyword itself.
@@ -99,7 +104,37 @@ def validate_filter_query(filter_query: str | None) -> str | None:
     if re.search(r"\bselect\b", candidate, re.IGNORECASE):
         raise UnsafeFilterError("Sub-queries are not allowed in filters")
 
+    if not _has_balanced_syntax(candidate):
+        raise UnsafeFilterError("Filter contains unbalanced quotes or parentheses")
+
     return candidate
+
+
+def _has_balanced_syntax(expr: str) -> bool:
+    """Verify single quotes and parentheses are balanced outside string literals."""
+    in_string = False
+    depth = 0
+    i = 0
+    n = len(expr)
+    while i < n:
+        ch = expr[i]
+        if in_string:
+            if ch == "'":
+                if i + 1 < n and expr[i + 1] == "'":
+                    i += 2
+                    continue
+                in_string = False
+        else:
+            if ch == "'":
+                in_string = True
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth < 0:
+                    return False
+        i += 1
+    return not in_string and depth == 0
 
 
 def quote_identifier(engine: Engine, name: str) -> str:
@@ -133,3 +168,14 @@ def safe_connection_error(raw: str, *, fallback: str = "unable to reach the data
     first_line = (raw or "").strip().splitlines()[0] if raw else ""
     cleaned = _CREDENTIAL_PATTERN.sub("[redacted]", first_line)
     return cleaned[:200] or fallback
+
+
+def configure_readonly_session(conn: Connection, timeout_ms: int) -> None:
+    """Apply read-only and query-timeout guards for user-supplied queries."""
+    ms = max(100, int(timeout_ms))
+    dialect = conn.dialect.name
+    if dialect == "postgresql":
+        conn.execute(text("SET LOCAL default_transaction_read_only = on"))
+        conn.execute(text(f"SET LOCAL statement_timeout = {ms}"))
+    elif dialect == "mysql":
+        conn.execute(text(f"SET SESSION MAX_EXECUTION_TIME = {ms}"))

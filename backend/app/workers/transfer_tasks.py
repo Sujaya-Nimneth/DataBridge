@@ -34,6 +34,7 @@ from app.config import settings
 from app.enums import DatabaseType, LogLevel, TransferStatus
 from app.security import decrypt_value
 from app.sql_utils import (
+    configure_readonly_session,
     qualify_table,
     quote_identifier,
     safe_connection_error,
@@ -435,10 +436,12 @@ def execute_transfer(self, job_id: str):
 
         # Get total row count
         with source_engine.connect() as src_conn:
-            count_sql = f"SELECT COUNT(*) FROM {src_qualified}"
-            if safe_filter:
-                count_sql += f" WHERE {safe_filter}"
-            total_rows = int(src_conn.execute(text(count_sql)).scalar() or 0)
+            with src_conn.begin():
+                configure_readonly_session(src_conn, settings.REMOTE_QUERY_TIMEOUT_MS)
+                count_sql = f"SELECT COUNT(*) FROM {src_qualified}"
+                if safe_filter:
+                    count_sql += f" WHERE ({safe_filter})"
+                total_rows = int(src_conn.execute(text(count_sql)).scalar() or 0)
 
         app_session.execute(
             text("UPDATE transfer_jobs SET total_rows = :total WHERE id = :id"),
@@ -500,15 +503,17 @@ def execute_transfer(self, job_id: str):
         target_dialect = target_engine.dialect.name
 
         with source_engine.connect() as src_conn:
-            # Build SELECT query with dialect-aware column quoting
-            cols_sql = ", ".join(quote_identifier(source_engine, c) for c in select_cols)
+            with src_conn.begin():
+                configure_readonly_session(src_conn, settings.REMOTE_QUERY_TIMEOUT_MS)
+                # Build SELECT query with dialect-aware column quoting
+                cols_sql = ", ".join(quote_identifier(source_engine, c) for c in select_cols)
 
-            select_sql = f"SELECT {cols_sql} FROM {src_qualified}"
-            if safe_filter:
-                select_sql += f" WHERE {safe_filter}"
+                select_sql = f"SELECT {cols_sql} FROM {src_qualified}"
+                if safe_filter:
+                    select_sql += f" WHERE ({safe_filter})"
 
-            # Stream results
-            result = src_conn.execution_options(stream_results=True).execute(text(select_sql))
+                # Stream results
+                result = src_conn.execution_options(stream_results=True).execute(text(select_sql))
 
             batch = []
             cancelled = False

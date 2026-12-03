@@ -6,6 +6,7 @@ Supports schemas, tables, views, columns, and data preview.
 import datetime as dt
 import decimal
 import logging
+import math
 import uuid as uuid_module
 from typing import Any
 from uuid import UUID
@@ -22,7 +23,9 @@ from app.schemas.discovery import ColumnInfo, DataPreview, SchemaInfo, TableInfo
 from app.services.connection_service import ConnectionService
 from app.sql_utils import (
     UnsafeFilterError,
+    configure_readonly_session,
     qualify_table,
+    safe_connection_error,
     validate_filter_query,
     validate_identifier,
 )
@@ -61,10 +64,17 @@ def _json_safe(value: Any) -> Any:
     instead of being flattened to strings, which previously made every numeric
     and boolean column render as text in the explorer.
     """
-    if value is None or isinstance(value, (str, int, float, bool)):
+    if value is None or isinstance(value, (str, int, bool)):
         return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
     if isinstance(value, decimal.Decimal):
-        return float(value)
+        if not value.is_finite():
+            return str(value)
+        as_float = float(value)
+        if math.isfinite(as_float) and decimal.Decimal(str(as_float)) == value:
+            return as_float
+        return str(value)
     if isinstance(value, (dt.datetime, dt.date, dt.time)):
         return value.isoformat()
     if isinstance(value, dt.timedelta):
@@ -86,7 +96,16 @@ class DiscoveryService:
     async def get_schemas(self, connection_id: UUID, user_id: UUID) -> list[SchemaInfo]:
         """List all schemas in the connected database."""
         conn = await self.conn_service.get_connection_model(connection_id, user_id)
-        return await to_thread.run_sync(self._get_schemas_sync, conn)
+        try:
+            return await to_thread.run_sync(self._get_schemas_sync, conn)
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning("Schema listing failed for connection %s: %s", connection_id, e)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Failed to list schemas: {safe_connection_error(str(e))}",
+            ) from e
 
     def _get_schemas_sync(self, conn: DatabaseConnection) -> list[SchemaInfo]:
         engine = self.conn_service.get_sync_engine(conn)
@@ -104,7 +123,18 @@ class DiscoveryService:
     ) -> list[TableInfo]:
         """List all tables and views in a schema."""
         conn = await self.conn_service.get_connection_model(connection_id, user_id)
-        return await to_thread.run_sync(self._get_tables_sync, conn, schema)
+        if schema:
+            validate_identifier(schema, "schema")
+        try:
+            return await to_thread.run_sync(self._get_tables_sync, conn, schema)
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning("Table listing failed for connection %s: %s", connection_id, e)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Failed to list tables: {safe_connection_error(str(e))}",
+            ) from e
 
     def _get_tables_sync(self, conn: DatabaseConnection, schema: str | None) -> list[TableInfo]:
         engine = self.conn_service.get_sync_engine(conn)
@@ -250,7 +280,7 @@ class DiscoveryService:
         engine = self.conn_service.get_sync_engine(conn)
         schema = schema or _default_schema(conn)
         qualified_table = qualify_table(engine, schema, table_name)
-        where_clause = f" WHERE {filter_query}" if filter_query else ""
+        where_clause = f" WHERE ({filter_query})" if filter_query else ""
 
         inspector = inspect(engine)
         columns_info = inspector.get_columns(table_name, schema=schema)
@@ -261,23 +291,27 @@ class DiscoveryService:
         offset = (page - 1) * page_size
 
         with engine.connect() as connection:
-            total_rows = (
-                connection.execute(
-                    text(f"SELECT COUNT(*) FROM {qualified_table}{where_clause}")
-                ).scalar()
-                or 0
-            )
+            with connection.begin():
+                configure_readonly_session(connection, settings.REMOTE_QUERY_TIMEOUT_MS)
+                total_rows = (
+                    connection.execute(
+                        text(f"SELECT COUNT(*) FROM {qualified_table}{where_clause}")
+                    ).scalar()
+                    or 0
+                )
 
-            # Ordering is required for stable pagination: without it the
-            # database may return rows in a different order per query, so
-            # pages would duplicate or skip records.
-            order_clause = f" ORDER BY {order_column}" if order_column else ""
-            data_query = (
-                f"SELECT * FROM {qualified_table}{where_clause}"
-                f"{order_clause} LIMIT :limit OFFSET :offset"
-            )
-            result = connection.execute(text(data_query), {"limit": page_size, "offset": offset})
-            rows = [[_json_safe(v) for v in row] for row in result]
+                # Ordering is required for stable pagination: without it the
+                # database may return rows in a different order per query, so
+                # pages would duplicate or skip records.
+                order_clause = f" ORDER BY {order_column}" if order_column else ""
+                data_query = (
+                    f"SELECT * FROM {qualified_table}{where_clause}"
+                    f"{order_clause} LIMIT :limit OFFSET :offset"
+                )
+                result = connection.execute(
+                    text(data_query), {"limit": page_size, "offset": offset}
+                )
+                rows = [[_json_safe(v) for v in row] for row in result]
 
         return DataPreview(
             columns=column_names,
@@ -317,7 +351,21 @@ class DiscoveryService:
         """Get the row count for a table."""
         conn = await self.conn_service.get_connection_model(connection_id, user_id)
         _check_identifiers(table_name, schema)
-        return await to_thread.run_sync(self._get_row_count_sync, conn, table_name, schema)
+        try:
+            return await to_thread.run_sync(self._get_row_count_sync, conn, table_name, schema)
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning(
+                "Row count failed for connection %s table %s: %s",
+                connection_id,
+                table_name,
+                e,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Failed to count rows: {safe_connection_error(str(e))}",
+            ) from e
 
     def _get_row_count_sync(
         self, conn: DatabaseConnection, table_name: str, schema: str | None
@@ -326,4 +374,9 @@ class DiscoveryService:
         schema = schema or _default_schema(conn)
         qualified_table = qualify_table(engine, schema, table_name)
         with engine.connect() as connection:
-            return connection.execute(text(f"SELECT COUNT(*) FROM {qualified_table}")).scalar() or 0
+            with connection.begin():
+                configure_readonly_session(connection, settings.REMOTE_QUERY_TIMEOUT_MS)
+                return (
+                    connection.execute(text(f"SELECT COUNT(*) FROM {qualified_table}")).scalar()
+                    or 0
+                )

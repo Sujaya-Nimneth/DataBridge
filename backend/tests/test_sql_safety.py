@@ -41,14 +41,26 @@ def test_valid_filters_are_accepted(fragment):
         "1=1; DROP TABLE users",
         "id = 1 -- trailing comment",
         "id = 1 /* block */",
+        "1=1 # mysql comment",
+        "name = $$dollar$$",
+        "1=0 UNION TABLE users",
         "1=1 UNION SELECT password FROM users",
         "(SELECT password FROM users LIMIT 1) = 'x'",
         "1=1; DELETE FROM transfer_logs",
+        "status = 'active",
+        "(status = 'active'",
+        "status = 'active')",
     ],
 )
 def test_dangerous_filters_are_rejected(fragment):
     with pytest.raises(UnsafeFilterError):
         validate_filter_query(fragment)
+
+
+def test_filter_handles_escaped_quotes_and_parens_inside_strings():
+    assert validate_filter_query("note = 'it''s (ok)' AND active = true") == (
+        "note = 'it''s (ok)' AND active = true"
+    )
 
 
 def test_empty_filter_is_normalised_to_none():
