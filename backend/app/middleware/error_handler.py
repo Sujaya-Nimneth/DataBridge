@@ -9,6 +9,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from app.network_safety import UnsafeHostError
 from app.sql_utils import InvalidIdentifierError, UnsafeFilterError
 
 logger = logging.getLogger(__name__)
@@ -44,6 +45,18 @@ def register_error_handlers(app: FastAPI):
     @app.exception_handler(UnsafeFilterError)
     async def unsafe_filter_handler(request: Request, exc: UnsafeFilterError):
         """Reject unsafe filter fragments as a client error."""
+        return JSONResponse(
+            status_code=400,
+            content={
+                "error": True,
+                "status_code": 400,
+                "message": str(exc),
+            },
+        )
+
+    @app.exception_handler(UnsafeHostError)
+    async def unsafe_host_handler(request: Request, exc: UnsafeHostError):
+        """Reject disallowed remote database hosts as a client error."""
         return JSONResponse(
             status_code=400,
             content={

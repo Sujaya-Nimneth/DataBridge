@@ -24,6 +24,10 @@ def test_filter_rejects_dangerous_functions():
         "id = 1 AND WAITFOR DELAY '0:0:5'",
         "name = load_file('/etc/passwd')",
         "id = 1 AND pg_read_file('postgresql.conf') = 'x'",
+        "set_config('statement_timeout', '0', true) = '0'",
+        "pg_terminate_backend(123) = true",
+        "dblink('host=evil', 'SELECT 1') IS NOT NULL",
+        "get_lock('x', 10) = 1",
     ):
         try:
             validate_filter_query(payload)
@@ -186,6 +190,7 @@ async def test_login_rate_limit(client):
         assert all(r.status_code in (401, 429) for r in responses)
         assert responses[-1].status_code == 429
         assert "Too many requests" in responses[-1].json()["message"]
+        assert int(responses[-1].headers["Retry-After"]) >= 1
     finally:
         limiter.enabled = was_enabled
         limiter.reset()
@@ -318,3 +323,94 @@ def test_settings_secret_and_fernet_validation():
         _env_file=None,
     )
     assert prod.DEBUG is False
+
+
+def test_ssrf_host_policy_blocks_metadata_and_private_hosts(monkeypatch):
+    import pytest
+
+    from app import network_safety
+    from app.network_safety import UnsafeHostError, validate_remote_host
+
+    # Cloud metadata is blocked even in DEBUG mode
+    monkeypatch.setattr(network_safety.settings, "DEBUG", True)
+    for bad in ("169.254.169.254", "metadata.google.internal", "100.100.100.200"):
+        with pytest.raises(UnsafeHostError):
+            validate_remote_host(bad, 5432)
+
+    # Production blocks loopback/private/internal platform hosts by default
+    monkeypatch.setattr(network_safety.settings, "DEBUG", False)
+    monkeypatch.setattr(network_safety.settings, "ALLOW_PRIVATE_NETWORK_HOSTS", False)
+    monkeypatch.setattr(network_safety.settings, "ALLOWED_INTERNAL_HOSTS", [])
+
+    for bad in ("127.0.0.1", "10.0.0.5", "192.168.1.10", "localhost"):
+        with pytest.raises(UnsafeHostError):
+            validate_remote_host(bad, 5432)
+
+    # DNS rebinding / hostname resolving to loopback is rejected
+    monkeypatch.setattr(
+        network_safety,
+        "_resolve_ips",
+        lambda host, _port: (
+            [__import__("ipaddress").ip_address("127.0.0.1")] if host == "rebind.example" else []
+        ),
+    )
+    with pytest.raises(UnsafeHostError):
+        validate_remote_host("rebind.example", 5432)
+
+    # Explicit allowlist permits named Docker demo host
+    monkeypatch.setattr(network_safety.settings, "ALLOWED_INTERNAL_HOSTS", ["demo-postgres"])
+    assert validate_remote_host("demo-postgres", 5432) == "demo-postgres"
+
+    # Opt-in private network flag allows RFC1918 DBs
+    monkeypatch.setattr(network_safety.settings, "ALLOW_PRIVATE_NETWORK_HOSTS", True)
+    assert validate_remote_host("10.0.0.5", 5432) == "10.0.0.5"
+
+
+async def test_connection_create_blocks_metadata_endpoint(client, auth_headers):
+    response = await client.post(
+        "/api/connections",
+        headers=auth_headers,
+        json={
+            "name": "Metadata",
+            "db_type": "postgresql",
+            "host": "169.254.169.254",
+            "port": 5432,
+            "database_name": "app",
+            "username": "app",
+            "password": "secret",
+        },
+    )
+    assert response.status_code == 400
+    assert "metadata" in response.json()["message"].lower()
+
+
+def test_get_client_ip_honours_trusted_proxies_only():
+    from starlette.requests import Request
+
+    from app.rate_limit import get_client_ip
+
+    def _req(peer: str, headers: dict[str, str]):
+        raw_headers = [(k.lower().encode(), v.encode()) for k, v in headers.items()]
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/auth/login",
+            "headers": raw_headers,
+            "client": (peer, 12345),
+        }
+        return Request(scope)
+
+    # Untrusted peer cannot spoof X-Forwarded-For or X-Real-IP
+    assert (
+        get_client_ip(_req("203.0.113.50", {"X-Forwarded-For": "1.2.3.4", "X-Real-IP": "5.6.7.8"}))
+        == "203.0.113.50"
+    )
+
+    # Trusted proxy (e.g. nginx on Docker bridge) resolves rightmost untrusted hop
+    assert (
+        get_client_ip(_req("172.18.0.5", {"X-Forwarded-For": "9.9.9.9, 198.51.100.7"}))
+        == "198.51.100.7"
+    )
+
+    # Trusted proxy falls back to X-Real-IP if XFF is absent
+    assert get_client_ip(_req("127.0.0.1", {"X-Real-IP": "198.51.100.42"})) == "198.51.100.42"

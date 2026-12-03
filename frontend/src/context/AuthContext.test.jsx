@@ -5,12 +5,14 @@ import { AuthProvider, useAuth } from './AuthContext';
 const loginMock = vi.fn();
 const registerMock = vi.fn();
 const logoutMock = vi.fn().mockResolvedValue({});
+const getProfileMock = vi.fn().mockResolvedValue(null);
 
 vi.mock('../api/client', () => ({
   authAPI: {
     login: (...args) => loginMock(...args),
     register: (...args) => registerMock(...args),
     logout: (...args) => logoutMock(...args),
+    getProfile: (...args) => getProfileMock(...args),
   },
 }));
 
@@ -66,6 +68,24 @@ describe('AuthContext', () => {
     renderProbe();
     expect(screen.getByTestId('user').textContent).toBe('anonymous');
     expect(localStorage.getItem('user')).toBeNull();
+  });
+
+  it('revalidates /auth/me on mount to refresh role and profile', async () => {
+    localStorage.setItem('access_token', 'token');
+    localStorage.setItem(
+      'user',
+      JSON.stringify({ id: 'u1', email: 'saved@databridge.local', role: 'user' }),
+    );
+    getProfileMock.mockResolvedValueOnce({
+      data: { id: 'u1', email: 'promoted@databridge.local', role: 'admin' },
+    });
+
+    renderProbe();
+
+    await act(async () => {});
+    expect(getProfileMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('user').textContent).toBe('promoted@databridge.local');
+    expect(JSON.parse(localStorage.getItem('user')).role).toBe('admin');
   });
 
   it('login stores tokens and user', async () => {

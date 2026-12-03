@@ -190,6 +190,22 @@ async def test_cancelling_a_completed_transfer_is_rejected(client, auth_headers,
     assert response.status_code == 400
 
 
+async def test_delete_transfer_allows_terminal_and_blocks_active(
+    client, auth_headers, session_factory
+):
+    completed_id = await _seed_transfer(session_factory, status=TransferStatus.COMPLETED)
+    running_id = await _seed_transfer(session_factory, status=TransferStatus.RUNNING)
+
+    res_running = await client.delete(f"/api/transfers/{running_id}", headers=auth_headers)
+    assert res_running.status_code == 409
+
+    res_completed = await client.delete(f"/api/transfers/{completed_id}", headers=auth_headers)
+    assert res_completed.status_code == 200
+    assert (
+        await client.get(f"/api/transfers/{completed_id}", headers=auth_headers)
+    ).status_code == 404
+
+
 async def test_invalid_transfer_filter_is_rejected(client, auth_headers):
     response = await client.post(
         "/api/transfers",
@@ -278,3 +294,19 @@ async def test_create_transfer_commits_job_before_celery_dispatch(
     assert body["source_connection_name"] == "SrcConn"
     assert body["target_connection_name"] == "TgtConn"
     assert seen_in_independent_session == [(body["id"], "pending")]
+
+
+async def test_transfer_create_rejects_empty_or_duplicate_column_mappings(client, auth_headers):
+    for bad_mappings in ({}, {"id": "dup", "name": "dup"}):
+        res = await client.post(
+            "/api/transfers",
+            json={
+                "source_connection_id": "00000000-0000-0000-0000-000000000001",
+                "source_table": "orders",
+                "target_connection_id": "00000000-0000-0000-0000-000000000002",
+                "target_table": "orders",
+                "column_mappings": bad_mappings,
+            },
+            headers=auth_headers,
+        )
+        assert res.status_code == 422

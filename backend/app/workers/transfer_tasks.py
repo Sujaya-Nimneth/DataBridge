@@ -25,17 +25,21 @@ from sqlalchemy import (
     inspect,
     text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, CIDR, INET, JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.engine import URL, CursorResult, Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import settings
 from app.enums import DatabaseType, LogLevel, TransferStatus
+from app.network_safety import validate_remote_host
 from app.security import decrypt_value
 from app.sql_utils import (
+    configure_readonly_session,
     qualify_table,
     quote_identifier,
+    safe_connection_error,
+    validate_filter_query,
     validate_identifier,
 )
 from app.workers.celery_app import celery_app
@@ -109,21 +113,36 @@ def _staging_table_name(target_table: str, job_id: str) -> str:
     return f"{target_table[:48]}__stg_{job_id.replace('-', '')[:10]}"
 
 
-def _mapped_type(col_type):
+def _mapped_type(col_type, *, is_pk: bool = False, target_dialect: str = "postgresql"):
     """
     Translate reflected types into cross-dialect-safe equivalents.
 
-    PostgreSQL-only types (ARRAY, JSONB, UUID) and unlengthed VARCHARs
-    cannot be DDL'd against MySQL; map them to types every supported
-    engine understands.
+    PostgreSQL-only types (ARRAY, JSONB, UUID, INET, CIDR) and unlengthed
+    VARCHARs cannot be DDL'd against MySQL; map them to types every supported
+    engine understands. MySQL also forbids unlengthed TEXT/BLOB primary keys.
     """
     if isinstance(col_type, ARRAY | JSONB):
         return JSON()
     if isinstance(col_type, PG_UUID):
         return String(36)
+    if isinstance(col_type, INET | CIDR):
+        return String(45)
     if isinstance(col_type, String) and not col_type.length:
+        if is_pk and target_dialect == "mysql":
+            return String(255)
         return Text()
     return col_type
+
+
+def _prepare_value(value, target_dialect: str):
+    """Normalize driver-specific Python values for cross-dialect raw inserts."""
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, dict | list):
+        return json.dumps(value, default=str)
+    if isinstance(value, memoryview):
+        return bytes(value)
+    return value
 
 
 def _add_log(session, job_id, level: LogLevel, message):
@@ -227,18 +246,20 @@ def _create_staging_table(
         raise ValueError(f"Source table '{source_table}' could not be reflected")
 
     pk_names = {col.name for col in src_table_obj.primary_key.columns}
+    target_dialect = target_engine.dialect.name
 
     staging_meta = MetaData(schema=target_schema or None)
     staging_columns = []
     for col in src_table_obj.columns:
         if col.name in select_cols:
             new_name = column_mappings.get(col.name, col.name)
+            is_pk = col.name in pk_names
             staging_columns.append(
                 Column(
                     new_name,
-                    _mapped_type(col.type),
+                    _mapped_type(col.type, is_pk=is_pk, target_dialect=target_dialect),
                     nullable=col.nullable,
-                    primary_key=col.name in pk_names,
+                    primary_key=is_pk,
                 )
             )
     if not staging_columns:
@@ -276,7 +297,11 @@ def _publish_staging(
 
     with target_engine.begin() as conn:
         if not target_exists:
-            new_name = quote_identifier(target_engine, target_table)
+            new_name = (
+                tgt_qualified
+                if target_engine.dialect.name == "mysql"
+                else quote_identifier(target_engine, target_table)
+            )
             conn.execute(text(f"ALTER TABLE {stg_qualified} RENAME TO {new_name}"))
             return "renamed"
 
@@ -318,13 +343,25 @@ def execute_transfer(self, job_id: str):
         if not job:
             raise ValueError(f"Transfer job {job_id} not found")
 
-        # Update status to running
-        _set_status(
-            app_session,
-            job_id,
-            TransferStatus.RUNNING,
-            started_at=datetime.now(UTC),
+        # Claim only pending/running jobs so a pre-cancelled job is never revived.
+        claimed = app_session.execute(
+            text(
+                "UPDATE transfer_jobs "
+                "SET status = 'running', started_at = COALESCE(started_at, :now) "
+                "WHERE id = :id AND status IN ('pending', 'running')"
+            ),
+            {"id": job_id, "now": datetime.now(UTC)},
         )
+        app_session.commit()
+        if not cast("CursorResult", claimed).rowcount:
+            _add_log(
+                app_session,
+                job_id,
+                LogLevel.WARNING,
+                f"Skipping execution because transfer is already '{job['status']}'",
+            )
+            return {"status": job["status"], "transferred_rows": job["transferred_rows"] or 0}
+
         _add_log(app_session, job_id, LogLevel.INFO, "Transfer started")
 
         # Load connection details
@@ -349,10 +386,15 @@ def execute_transfer(self, job_id: str):
         if not source_conn or not target_conn:
             raise ValueError("Source or target connection not found")
 
+        source_host = decrypt_value(source_conn["host"])
+        target_host = decrypt_value(target_conn["host"])
+        validate_remote_host(source_host, source_conn["port"])
+        validate_remote_host(target_host, target_conn["port"])
+
         # Build connection URLs and engines
         source_url = _build_url(
             source_conn["db_type"],
-            decrypt_value(source_conn["host"]),
+            source_host,
             source_conn["port"],
             source_conn["database_name"],
             decrypt_value(source_conn["username"]),
@@ -360,7 +402,7 @@ def execute_transfer(self, job_id: str):
         )
         target_url = _build_url(
             target_conn["db_type"],
-            decrypt_value(target_conn["host"]),
+            target_host,
             target_conn["port"],
             target_conn["database_name"],
             decrypt_value(target_conn["username"]),
@@ -383,13 +425,14 @@ def execute_transfer(self, job_id: str):
         source_table = job["source_table"]
         target_table = job["target_table"]
 
-        # Identifiers become part of the SQL text: validate before any use.
+        # Identifiers and filter_query become part of SQL text: validate before any use.
         validate_identifier(source_table, "source_table")
         validate_identifier(target_table, "target_table")
         if source_schema:
             validate_identifier(source_schema, "source_schema")
         if target_schema:
             validate_identifier(target_schema, "target_schema")
+        safe_filter = validate_filter_query(job["filter_query"])
 
         # Get source table info
         source_inspector = inspect(source_engine)
@@ -399,10 +442,12 @@ def execute_transfer(self, job_id: str):
 
         # Get total row count
         with source_engine.connect() as src_conn:
-            count_sql = f"SELECT COUNT(*) FROM {src_qualified}"
-            if job["filter_query"]:
-                count_sql += f" WHERE {job['filter_query']}"
-            total_rows = int(src_conn.execute(text(count_sql)).scalar() or 0)
+            with src_conn.begin():
+                configure_readonly_session(src_conn, settings.REMOTE_QUERY_TIMEOUT_MS)
+                count_sql = f"SELECT COUNT(*) FROM {src_qualified}"
+                if safe_filter:
+                    count_sql += f" WHERE ({safe_filter})"
+                total_rows = int(src_conn.execute(text(count_sql)).scalar() or 0)
 
         app_session.execute(
             text("UPDATE transfer_jobs SET total_rows = :total WHERE id = :id"),
@@ -461,25 +506,29 @@ def execute_transfer(self, job_id: str):
         # Transfer data into the staging table in batches
         batch_size = settings.TRANSFER_BATCH_SIZE
         transferred = 0
+        target_dialect = target_engine.dialect.name
 
         with source_engine.connect() as src_conn:
-            # Build SELECT query with dialect-aware column quoting
-            cols_sql = ", ".join(quote_identifier(source_engine, c) for c in select_cols)
+            with src_conn.begin():
+                configure_readonly_session(src_conn, settings.REMOTE_QUERY_TIMEOUT_MS)
+                # Build SELECT query with dialect-aware column quoting
+                cols_sql = ", ".join(quote_identifier(source_engine, c) for c in select_cols)
 
-            select_sql = f"SELECT {cols_sql} FROM {src_qualified}"
-            if job["filter_query"]:
-                select_sql += f" WHERE {job['filter_query']}"
+                select_sql = f"SELECT {cols_sql} FROM {src_qualified}"
+                if safe_filter:
+                    select_sql += f" WHERE ({safe_filter})"
 
-            # Stream results
-            result = src_conn.execution_options(stream_results=True).execute(text(select_sql))
+                # Stream results
+                result = src_conn.execution_options(stream_results=True).execute(text(select_sql))
 
             batch = []
             cancelled = False
             for row in result:
-                row_dict = {}
-                for i, col_name in enumerate(target_col_names):
-                    row_dict[col_name] = row[i]
-                batch.append(row_dict)
+                batch.append(
+                    tuple(
+                        _prepare_value(row[i], target_dialect) for i in range(len(target_col_names))
+                    )
+                )
 
                 if len(batch) >= batch_size:
                     # Insert batch into staging
@@ -573,8 +622,9 @@ def execute_transfer(self, job_id: str):
         return {"status": TransferStatus.COMPLETED.value, "transferred_rows": transferred}
 
     except Exception as e:
-        # Mark as failed — guarded, so an already-cancelled job stays cancelled.
-        error_msg = str(e)[:500]
+        # Log full detail server-side, but store only a credential-scrubbed summary.
+        logger.exception("Transfer %s failed: %s", job_id, e)
+        error_msg = safe_connection_error(str(e), fallback="Transfer failed")
         try:
             if _set_status_if(
                 app_session,
@@ -662,14 +712,20 @@ def reap_stale_transfers():
 
 
 def _insert_batch(engine, qualified_table, column_names, batch):
-    """Insert a batch of rows into the target table."""
+    """Insert a batch of rows into the target table using indexed bind parameters."""
     if not batch:
         return
 
     cols = ", ".join(quote_identifier(engine, c) for c in column_names)
-    placeholders = ", ".join(f":{c}" for c in column_names)
+    param_names = [f"p{i}" for i in range(len(column_names))]
+    placeholders = ", ".join(f":{p}" for p in param_names)
 
     insert_sql = f"INSERT INTO {qualified_table} ({cols}) VALUES ({placeholders})"
 
+    if isinstance(batch[0], dict):
+        params_list = [{f"p{i}": row[col] for i, col in enumerate(column_names)} for row in batch]
+    else:
+        params_list = [dict(zip(param_names, row, strict=True)) for row in batch]
+
     with engine.begin() as conn:
-        conn.execute(text(insert_sql), batch)
+        conn.execute(text(insert_sql), params_list)

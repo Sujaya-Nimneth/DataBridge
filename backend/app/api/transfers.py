@@ -92,3 +92,14 @@ async def cancel_transfer(
     """
     service = TransferService(db)
     return await service.cancel_transfer(transfer_id, current_user.id)
+
+
+@router.delete("/{transfer_id}")
+async def delete_transfer(
+    transfer_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Delete a finished or cancelled transfer job and its logs."""
+    service = TransferService(db)
+    return await service.delete_transfer(transfer_id, current_user.id)

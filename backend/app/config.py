@@ -56,6 +56,21 @@ class Settings(BaseSettings):
     # Transfer Settings
     TRANSFER_BATCH_SIZE: int = 1000
     TRANSFER_MAX_PREVIEW_ROWS: int = 100
+    REMOTE_QUERY_TIMEOUT_MS: int = 15000
+
+    # Network / SSRF Policy for user-configured database connections
+    ALLOW_PRIVATE_NETWORK_HOSTS: bool = False
+    ALLOWED_INTERNAL_HOSTS: list[str] = []
+
+    # Proxy & Docs Hardening
+    TRUSTED_PROXY_IPS: list[str] = [
+        "127.0.0.1/32",
+        "::1/128",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+    ]
+    ENABLE_API_DOCS: bool | None = None
 
     # Connection Pool
     POOL_SIZE: int = 5

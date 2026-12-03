@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import JSON, Integer, String, Text, create_engine, event, text
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, CIDR, INET, JSONB, UUID
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
@@ -29,7 +29,10 @@ from app.security import encrypt_value
 from app.workers import transfer_tasks
 from app.workers.celery_app import celery_app
 from app.workers.transfer_tasks import (
+    _insert_batch,
     _mapped_type,
+    _prepare_value,
+    _publish_staging,
     _staging_table_name,
     execute_transfer,
     reap_stale_transfers,
@@ -383,6 +386,40 @@ def test_cancel_during_transfer_discards_staged_data(worker_env):
     assert any("discarded" in m for m in messages)
 
 
+def test_pre_cancelled_job_is_not_revived_by_worker(worker_env):
+    seed_source_db(worker_env, 10)
+    job_id = create_job(worker_env, status=TransferStatus.CANCELLED)
+
+    result = execute_transfer.apply(args=[job_id])
+
+    assert result.successful()
+    assert result.result["status"] == "cancelled"
+    assert fetch_job_row(worker_env, job_id)["status"] == "cancelled"
+    assert target_tables(worker_env) == set()
+
+
+def test_worker_failure_scrubs_dsn_credentials_from_error_and_logs(worker_env, monkeypatch):
+    seed_source_db(worker_env, 5)
+    job_id = create_job(worker_env)
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError(
+            "FATAL: auth failed (postgresql://appuser:sup3rsecret@db.internal:5432/prod)"
+        )
+
+    monkeypatch.setattr(transfer_tasks, "_create_remote_engine", boom)
+
+    result = execute_transfer.apply(args=[job_id])
+
+    assert result.failed()
+    job_row = fetch_job_row(worker_env, job_id)
+    assert job_row["status"] == "failed"
+    assert "sup3rsecret" not in job_row["error_message"]
+    assert "[redacted]" in job_row["error_message"]
+    logs = fetch_logs(worker_env, job_id)
+    assert all("sup3rsecret" not in entry["message"] for entry in logs)
+
+
 # --- Helpers ---
 
 
@@ -391,8 +428,62 @@ def test_mapped_type_translates_postgres_only_types():
     assert isinstance(_mapped_type(JSONB()), JSON)
     assert isinstance(_mapped_type(UUID()), String)
     assert _mapped_type(UUID()).length == 36
+    assert isinstance(_mapped_type(INET()), String)
+    assert _mapped_type(INET()).length == 45
+    assert isinstance(_mapped_type(CIDR()), String)
     assert isinstance(_mapped_type(String()), Text)  # unlengthed VARCHAR
+    mysql_pk = _mapped_type(Text(), is_pk=True, target_dialect="mysql")
+    assert isinstance(mysql_pk, String)
+    assert mysql_pk.length == 255
     assert isinstance(_mapped_type(String(50)), String)
+
+
+def test_prepare_value_serializes_uuid_and_json_containers():
+    uid = uuid.uuid4()
+    assert _prepare_value(uid, "mysql") == str(uid)
+    assert _prepare_value({"a": 1}, "mysql") == '{"a": 1}'
+    assert _prepare_value(["x", "y"], "sqlite") == '["x", "y"]'
+    assert _prepare_value(memoryview(b"abc"), "postgresql") == b"abc"
+    assert _prepare_value(42, "mysql") == 42
+
+
+def test_insert_batch_handles_non_identifier_column_names(tmp_path):
+    db_file = tmp_path / "weird_cols.db"
+    engine = create_engine(f"sqlite:///{db_file}")
+    with engine.begin() as conn:
+        conn.execute(text('CREATE TABLE "weird" ("first-name" TEXT, "order total" INTEGER)'))
+
+    _insert_batch(engine, '"weird"', ["first-name", "order total"], [("Ada", 42)])
+
+    with engine.connect() as conn:
+        row = conn.execute(text('SELECT "first-name", "order total" FROM "weird"')).one()
+    assert row == ("Ada", 42)
+    engine.dispose()
+
+
+def test_publish_staging_qualifies_mysql_cross_schema_rename(monkeypatch):
+    from unittest.mock import MagicMock
+
+    executed_sql: list[str] = []
+    mock_conn = MagicMock()
+    mock_conn.execute.side_effect = lambda stmt, *_a, **_k: executed_sql.append(str(stmt))
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = mock_conn
+    mock_ctx.__exit__.return_value = False
+
+    mock_engine = create_engine("mysql+pymysql://u:p@localhost/default_db")
+    monkeypatch.setattr(mock_engine, "begin", lambda: mock_ctx)
+
+    mock_inspector = MagicMock()
+    mock_inspector.has_table.return_value = False
+    monkeypatch.setattr(transfer_tasks, "inspect", lambda _eng: mock_inspector)
+
+    mode = _publish_staging(mock_engine, "analytics", "orders", "orders__stg_1234", ["id"])
+    assert mode == "renamed"
+    assert executed_sql == [
+        "ALTER TABLE `analytics`.`orders__stg_1234` RENAME TO `analytics`.`orders`"
+    ]
+    mock_engine.dispose()
 
 
 def test_staging_table_name_is_a_valid_identifier():

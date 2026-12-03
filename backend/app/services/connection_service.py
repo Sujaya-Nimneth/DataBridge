@@ -4,20 +4,21 @@ dynamic engine creation, and connectivity testing.
 """
 
 import logging
-import re
 import time
 from datetime import UTC, datetime
 from uuid import UUID
 
+from anyio import to_thread
 from fastapi import HTTPException, status
-from sqlalchemy import create_engine, func, or_, select, text
+from sqlalchemy import create_engine, func, or_, select, text, update
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.pool import NullPool
 
-from app.enums import ConnectionStatus, DatabaseType
+from app.enums import ConnectionStatus, DatabaseType, TransferStatus
 from app.models.connection import DatabaseConnection
 from app.models.transfer import TransferJob
+from app.network_safety import UnsafeHostError, validate_remote_host
 from app.schemas.connection import (
     ConnectionCreate,
     ConnectionResponse,
@@ -26,21 +27,12 @@ from app.schemas.connection import (
 )
 from app.security import decrypt_value, encrypt_value
 from app.services.engine_cache import engine_cache
+from app.sql_utils import safe_connection_error
 
 logger = logging.getLogger(__name__)
 
-# Fragments commonly found in driver errors that would reveal connection
-# topology (credentials, hosts, ports) if echoed back to clients.
-_CREDENTIAL_PATTERN = re.compile(
-    r"(?://\S+:\S+@|password\s*[:=]\s*\S+|user\s*[:=]\s*\S+|@\[[^\]]+\])", re.IGNORECASE
-)
-
-
-def _safe_connection_error(raw: str) -> str:
-    """Reduce a driver exception to a shareable, credential-free reason."""
-    first_line = (raw or "").strip().splitlines()[0] if raw else ""
-    cleaned = _CREDENTIAL_PATTERN.sub("[redacted]", first_line)
-    return cleaned[:200] or "unable to reach the database"
+# Alias preserved for backwards compatibility with callers/tests.
+_safe_connection_error = safe_connection_error
 
 
 class ConnectionService:
@@ -86,6 +78,7 @@ class ConnectionService:
 
     async def create_connection(self, user_id: UUID, data: ConnectionCreate) -> ConnectionResponse:
         """Create a new database connection with encrypted credentials."""
+        validate_remote_host(data.host, data.port)
         conn = DatabaseConnection(
             user_id=user_id,
             name=data.name,
@@ -124,6 +117,10 @@ class ConnectionService:
         """Update an existing connection."""
         conn = await self._get_connection_or_404(connection_id, user_id)
 
+        target_host = data.host if data.host is not None else decrypt_value(conn.host)
+        target_port = data.port if data.port is not None else conn.port
+        validate_remote_host(target_host, target_port)
+
         if data.name is not None:
             conn.name = data.name
         if data.host is not None:
@@ -160,8 +157,9 @@ class ConnectionService:
         """
         Delete a connection.
 
-        Refuses the delete when transfer jobs reference the connection so that
-        history is not silently destroyed by the database-level cascade.
+        Refuses the delete when active (pending/running) transfer jobs reference
+        the connection. Completed/failed/cancelled transfer history is preserved
+        via snapshotted connection names and SET NULL foreign keys.
         """
         conn = await self._get_connection_or_404(connection_id, user_id)
 
@@ -170,40 +168,63 @@ class ConnectionService:
                 or_(
                     TransferJob.source_connection_id == connection_id,
                     TransferJob.target_connection_id == connection_id,
-                )
+                ),
+                TransferJob.status.in_([TransferStatus.PENDING, TransferStatus.RUNNING]),
             )
         )
         if (referencing.scalar() or 0) > 0:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
-                    "This connection is referenced by existing transfers. "
-                    "Delete those transfers first."
+                    "This connection is referenced by active transfers. "
+                    "Cancel or wait for those transfers to finish first."
                 ),
             )
+
+        await self.db.execute(
+            update(TransferJob)
+            .where(TransferJob.source_connection_id == connection_id)
+            .values(
+                source_connection_id=None,
+                source_connection_name=func.coalesce(TransferJob.source_connection_name, conn.name),
+            )
+        )
+        await self.db.execute(
+            update(TransferJob)
+            .where(TransferJob.target_connection_id == connection_id)
+            .values(
+                target_connection_id=None,
+                target_connection_name=func.coalesce(TransferJob.target_connection_name, conn.name),
+            )
+        )
 
         await self.db.delete(conn)
         await self.db.flush()
         self.invalidate_engine(connection_id)
         return {"message": "Connection deleted successfully"}
 
-    async def test_connection(self, connection_id: UUID, user_id: UUID) -> ConnectionTest:
-        """Test database connectivity and update status."""
-        conn = await self._get_connection_or_404(connection_id, user_id)
-        engine = None
-
+    @staticmethod
+    def _probe_connection_sync(url: URL, connect_args: dict) -> float:
+        """Execute a synchronous SELECT 1 probe off the event loop."""
+        engine = create_engine(url, connect_args=connect_args, poolclass=NullPool)
         try:
-            url = self.build_url(conn, sync=True)
-            engine = create_engine(
-                url,
-                connect_args=self.connect_args(conn),
-                poolclass=NullPool,
-            )
-
             start_time = time.time()
             with engine.connect() as connection:
                 connection.execute(text("SELECT 1"))
-            latency = (time.time() - start_time) * 1000  # ms
+            return (time.time() - start_time) * 1000
+        finally:
+            engine.dispose()
+
+    async def test_connection(self, connection_id: UUID, user_id: UUID) -> ConnectionTest:
+        """Test database connectivity and update status."""
+        conn = await self._get_connection_or_404(connection_id, user_id)
+
+        try:
+            host = decrypt_value(conn.host)
+            await to_thread.run_sync(validate_remote_host, host, conn.port)
+            url = self.build_url(conn, sync=True)
+            connect_args = self.connect_args(conn)
+            latency = await to_thread.run_sync(self._probe_connection_sync, url, connect_args)
 
             # Update connection status
             conn.last_tested_at = datetime.now(UTC)
@@ -217,6 +238,8 @@ class ConnectionService:
                 latency_ms=round(latency, 1),
             )
 
+        except UnsafeHostError:
+            raise
         except Exception as e:
             # Driver messages can embed hosts, users and DSN fragments; keep
             # the full detail in server logs and store a scrubbed summary.
@@ -231,9 +254,6 @@ class ConnectionService:
                 success=False,
                 message=f"Connection failed: {reason}",
             )
-        finally:
-            if engine is not None:
-                engine.dispose()
 
     async def get_connection_model(self, connection_id: UUID, user_id: UUID) -> DatabaseConnection:
         """
@@ -270,6 +290,7 @@ class ConnectionService:
         Return a pooled engine for a remote connection, reusing a cached one
         when the credentials and endpoint are unchanged.
         """
+        validate_remote_host(decrypt_value(conn.host), conn.port)
         key = str(conn.id)
         fingerprint = self._fingerprint(conn)
 

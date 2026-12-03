@@ -48,9 +48,11 @@ class TransferService:
         job = TransferJob(
             user_id=user_id,
             source_connection_id=data.source_connection_id,
+            source_connection_name=source_name,
             source_schema=data.source_schema,
             source_table=data.source_table,
             target_connection_id=data.target_connection_id,
+            target_connection_name=target_name,
             target_schema=data.target_schema,
             target_table=data.target_table,
             column_mappings=data.column_mappings,
@@ -148,12 +150,16 @@ class TransferService:
                 detail=f"Cannot cancel transfer in '{job.status.value}' state",
             )
 
-        # Revoke Celery task if running
+        # Revoke Celery task if running (offloaded so Redis I/O never blocks the loop)
         if job.celery_task_id:
             try:
+                from functools import partial
+
                 from app.workers.celery_app import celery_app
 
-                celery_app.control.revoke(job.celery_task_id, terminate=True)
+                await to_thread.run_sync(
+                    partial(celery_app.control.revoke, job.celery_task_id, terminate=True)
+                )
             except Exception:
                 pass
 
@@ -169,6 +175,20 @@ class TransferService:
         await self.db.flush()
 
         return self._to_response(job)
+
+    async def delete_transfer(self, transfer_id: UUID, user_id: UUID) -> dict:
+        """Delete a completed, failed, or cancelled transfer job and its logs."""
+        job = await self._get_job_or_404(transfer_id, user_id)
+
+        if job.status in (TransferStatus.PENDING, TransferStatus.RUNNING):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot delete an active transfer. Cancel it first.",
+            )
+
+        await self.db.delete(job)
+        await self.db.flush()
+        return {"message": "Transfer deleted successfully"}
 
     async def _get_job_or_404(self, transfer_id: UUID, user_id: UUID) -> TransferJob:
         """Get transfer job or raise 404."""
@@ -200,10 +220,14 @@ class TransferService:
         target_name: str | None = None,
     ) -> TransferResponse:
         """Convert model to response using explicit names or loaded connections."""
-        if source_name is None and job.source_connection:
-            source_name = job.source_connection.name
-        if target_name is None and job.target_connection:
-            target_name = job.target_connection.name
+        if source_name is None:
+            source_name = (
+                job.source_connection.name if job.source_connection else job.source_connection_name
+            )
+        if target_name is None:
+            target_name = (
+                job.target_connection.name if job.target_connection else job.target_connection_name
+            )
 
         progress = None
         if include_progress and job.status == TransferStatus.RUNNING:

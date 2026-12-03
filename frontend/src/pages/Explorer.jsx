@@ -6,7 +6,7 @@ import { useState, useEffect, useRef } from 'react';
 import { connectionsAPI, discoveryAPI } from '../api/client';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { TabList } from '../components/Tabs';
-import { EmptyState } from '../components/States';
+import { EmptyState, InlineError } from '../components/States';
 import { Heading } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import toast from 'react-hot-toast';
@@ -22,23 +22,42 @@ import {
 
 const NUMBER_FMT = new Intl.NumberFormat();
 
+function formatPreviewCell(cell) {
+  if (cell === null || cell === undefined) return <span className="text-muted">null</span>;
+  if (typeof cell === 'boolean') return cell ? 'true' : 'false';
+  if (typeof cell === 'object') return JSON.stringify(cell);
+  return String(cell);
+}
+
 function Explorer() {
   const [connections, setConnections] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [treeData, setTreeData] = useState({});
+  const [loadingNodes, setLoadingNodes] = useState({});
+  const [nodeErrors, setNodeErrors] = useState({});
   const [expanded, setExpanded] = useState({});
   const [selectedTable, setSelectedTable] = useState(null);
   const [columns, setColumns] = useState([]);
   const [preview, setPreview] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState(null);
+  const [previewPage, setPreviewPage] = useState(1);
+  const [filterInput, setFilterInput] = useState('');
+  const [appliedFilter, setAppliedFilter] = useState('');
   const [activeTab, setActiveTab] = useState('columns');
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const restoredRef = useRef(false);
+  const columnsControllerRef = useRef(null);
+  const previewControllerRef = useRef(null);
 
   useEffect(() => {
     loadConnections();
+    return () => {
+      columnsControllerRef.current?.abort();
+      previewControllerRef.current?.abort();
+    };
   }, []);
 
   // Restore a deep-linked table selection once the connection list is ready.
@@ -120,18 +139,30 @@ function Explorer() {
     setExpanded(newExpanded);
 
     if (type === 'connection') {
+      setLoadingNodes((prev) => ({ ...prev, [key]: true }));
+      setNodeErrors((prev) => ({ ...prev, [key]: null }));
       try {
         const res = await discoveryAPI.getSchemas(data.id);
         setTreeData((prev) => ({ ...prev, [`schemas-${data.id}`]: res.data }));
-      } catch {
-        toast.error('Failed to load schemas');
+      } catch (err) {
+        const msg = err.response?.data?.message || 'Failed to load schemas';
+        setNodeErrors((prev) => ({ ...prev, [key]: msg }));
+        toast.error(msg);
+      } finally {
+        setLoadingNodes((prev) => ({ ...prev, [key]: false }));
       }
     } else if (type === 'schema') {
+      setLoadingNodes((prev) => ({ ...prev, [key]: true }));
+      setNodeErrors((prev) => ({ ...prev, [key]: null }));
       try {
         const res = await discoveryAPI.getTables(data.connId, data.schema);
         setTreeData((prev) => ({ ...prev, [`tables-${data.connId}-${data.schema}`]: res.data }));
-      } catch {
-        toast.error('Failed to load tables');
+      } catch (err) {
+        const msg = err.response?.data?.message || 'Failed to load tables';
+        setNodeErrors((prev) => ({ ...prev, [key]: msg }));
+        toast.error(msg);
+      } finally {
+        setLoadingNodes((prev) => ({ ...prev, [key]: false }));
       }
     }
   };
@@ -145,36 +176,68 @@ function Explorer() {
   };
 
   const selectTable = async (connId, schema, tableName, connName, keepTab = false) => {
+    columnsControllerRef.current?.abort();
+    previewControllerRef.current?.abort();
+    const controller = new AbortController();
+    columnsControllerRef.current = controller;
+
     setSelectedTable({ connId, schema, tableName, connName });
+    setColumns([]);
     setPreview(null);
+    setPreviewError(null);
+    setPreviewPage(1);
+    setFilterInput('');
+    setAppliedFilter('');
     const next = new URLSearchParams({ conn: connId, schema: schema || '', table: tableName });
     if (keepTab && searchParams.get('tab') === 'preview') next.set('tab', 'preview');
     setSearchParams(next, { replace: true });
     setActiveTab(keepTab && searchParams.get('tab') === 'preview' ? 'preview' : 'columns');
 
     try {
-      const res = await discoveryAPI.getColumns(connId, tableName, schema);
+      const res = await discoveryAPI.getColumns(connId, tableName, schema, controller.signal);
       setColumns(res.data);
-    } catch {
-      toast.error('Failed to load columns');
+    } catch (err) {
+      if (err.name === 'CanceledError' || err.name === 'AbortError') return;
+      setColumns([]);
+      toast.error(err.response?.data?.message || 'Failed to load columns');
     }
   };
 
-  const loadPreview = async () => {
+  const loadPreview = async (page = 1, filterQuery = appliedFilter) => {
     if (!selectedTable) return;
+    previewControllerRef.current?.abort();
+    const controller = new AbortController();
+    previewControllerRef.current = controller;
+
     setPreviewLoading(true);
+    setPreviewError(null);
+    setPreviewPage(page);
     setTab('preview');
     try {
-      const res = await discoveryAPI.previewData(selectedTable.connId, selectedTable.tableName, {
+      const params = {
         schema: selectedTable.schema,
-        page: 1,
+        page,
         page_size: 50,
-      });
+      };
+      if (filterQuery && filterQuery.trim()) {
+        params.filter_query = filterQuery.trim();
+      }
+      const res = await discoveryAPI.previewData(
+        selectedTable.connId,
+        selectedTable.tableName,
+        params,
+        controller.signal,
+      );
       setPreview(res.data);
-    } catch {
-      toast.error('Failed to load data preview');
+    } catch (err) {
+      if (err.name === 'CanceledError' || err.name === 'AbortError') return;
+      const msg = err.response?.data?.message || 'Failed to load data preview';
+      setPreviewError(msg);
+      toast.error(msg);
     } finally {
-      setPreviewLoading(false);
+      if (previewControllerRef.current === controller) {
+        setPreviewLoading(false);
+      }
     }
   };
 
@@ -323,23 +386,49 @@ function Explorer() {
                                       </div>
                                     );
                                   })}
-                                  {tables.length === 0 && (
+                                  {loadingNodes[schemaKey] ? (
                                     <div
                                       className="text-muted text-sm"
                                       style={{ padding: '8px 32px' }}
                                     >
-                                      No tables found
+                                      Loading tables…
                                     </div>
+                                  ) : nodeErrors[schemaKey] ? (
+                                    <div
+                                      className="form-error text-sm"
+                                      style={{ padding: '8px 32px' }}
+                                    >
+                                      {nodeErrors[schemaKey]}
+                                    </div>
+                                  ) : (
+                                    tables.length === 0 && (
+                                      <div
+                                        className="text-muted text-sm"
+                                        style={{ padding: '8px 32px' }}
+                                      >
+                                        No tables found
+                                      </div>
+                                    )
                                   )}
                                 </div>
                               )}
                             </div>
                           );
                         })}
-                        {schemas.length === 0 && (
+                        {loadingNodes[connKey] ? (
                           <div className="text-muted text-sm" style={{ padding: '8px 24px' }}>
                             Loading schemas…
                           </div>
+                        ) : nodeErrors[connKey] ? (
+                          <div className="form-error text-sm" style={{ padding: '8px 24px' }}>
+                            {nodeErrors[connKey]}
+                          </div>
+                        ) : (
+                          schemas.length === 0 && (
+                            <div className="text-muted text-sm" style={{ padding: '8px 24px' }}>
+                              No schemas found
+                            </div>
+                          )
                         )}
                       </div>
                     )}
@@ -378,7 +467,9 @@ function Explorer() {
                       { id: 'preview', label: 'Data preview' },
                     ]}
                     activeId={activeTab}
-                    onChange={(id) => (id === 'preview' ? loadPreview() : setTab('columns'))}
+                    onChange={(id) =>
+                      id === 'preview' ? loadPreview(1, appliedFilter) : setTab('columns')
+                    }
                     label="Table views"
                     idPrefix="explorer"
                   />
@@ -438,6 +529,47 @@ function Explorer() {
                       id="explorer-panel-preview"
                       aria-labelledby="explorer-preview"
                     >
+                      <form
+                        className="flex gap-2 mb-4"
+                        style={{ alignItems: 'center', marginBottom: '12px' }}
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          setAppliedFilter(filterInput);
+                          loadPreview(1, filterInput);
+                        }}
+                      >
+                        <input
+                          id="input-preview-filter"
+                          className="form-input font-mono"
+                          aria-label="Filter WHERE clause"
+                          placeholder="Optional WHERE filter, e.g. status = 'active'"
+                          spellCheck={false}
+                          autoComplete="off"
+                          value={filterInput}
+                          onChange={(e) => setFilterInput(e.target.value)}
+                        />
+                        <Button label="Apply" variant="secondary" size="sm" type="submit" />
+                        {(filterInput || appliedFilter) && (
+                          <Button
+                            label="Clear"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              setFilterInput('');
+                              setAppliedFilter('');
+                              loadPreview(1, '');
+                            }}
+                          />
+                        )}
+                      </form>
+
+                      {previewError && (
+                        <InlineError
+                          message={previewError}
+                          onRetry={() => loadPreview(previewPage, appliedFilter)}
+                        />
+                      )}
+
                       {previewLoading ? (
                         <div className="loading-overlay" role="status">
                           <div className="spinner spinner-lg" aria-hidden="true"></div>
@@ -445,9 +577,30 @@ function Explorer() {
                         </div>
                       ) : preview ? (
                         <>
-                          <div className="text-sm text-muted mb-4">
-                            Showing {preview.rows.length} of {NUMBER_FMT.format(preview.total_rows)}{' '}
-                            rows
+                          <div
+                            className="flex justify-between items-center text-sm text-muted mb-4"
+                            style={{ gap: '12px', flexWrap: 'wrap' }}
+                          >
+                            <span>
+                              Showing {preview.rows.length} of{' '}
+                              {NUMBER_FMT.format(preview.total_rows)} rows (page {preview.page})
+                            </span>
+                            <div className="flex gap-2">
+                              <Button
+                                label="Previous"
+                                variant="secondary"
+                                size="sm"
+                                isDisabled={preview.page <= 1 || previewLoading}
+                                onClick={() => loadPreview(preview.page - 1, appliedFilter)}
+                              />
+                              <Button
+                                label="Next"
+                                variant="secondary"
+                                size="sm"
+                                isDisabled={!preview.has_more || previewLoading}
+                                onClick={() => loadPreview(preview.page + 1, appliedFilter)}
+                              />
+                            </div>
                           </div>
                           <div
                             className="data-table-wrapper"
@@ -465,9 +618,7 @@ function Explorer() {
                                 {preview.rows.map((row, i) => (
                                   <tr key={i}>
                                     {row.map((cell, j) => (
-                                      <td key={j}>
-                                        {cell ?? <span className="text-muted">null</span>}
-                                      </td>
+                                      <td key={j}>{formatPreviewCell(cell)}</td>
                                     ))}
                                   </tr>
                                 ))}

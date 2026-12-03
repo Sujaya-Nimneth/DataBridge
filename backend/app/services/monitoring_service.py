@@ -167,8 +167,9 @@ class MonitoringService:
                 "id": str(job.id),
                 "type": "transfer",
                 "description": (
-                    f"Transfer: {source_name or 'Unknown'}/{job.source_table} → "
-                    f"{target_name or 'Unknown'}/{job.target_table}"
+                    f"Transfer: {source_name or job.source_connection_name or 'Unknown'}/"
+                    f"{job.source_table} → "
+                    f"{target_name or job.target_connection_name or 'Unknown'}/{job.target_table}"
                 ),
                 "status": job.status.value,
                 "rows": job.transferred_rows,

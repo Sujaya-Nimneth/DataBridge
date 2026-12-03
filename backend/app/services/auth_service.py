@@ -11,6 +11,7 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.refresh_token import RefreshToken
@@ -28,6 +29,9 @@ from app.security import (
 def _aware(dt: datetime) -> datetime:
     """SQLite returns naive datetimes; normalise before comparing."""
     return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt
+
+
+_DUMMY_PASSWORD_HASH = hash_password("databridge-dummy-timing-guard")
 
 
 class AuthService:
@@ -51,7 +55,14 @@ class AuthService:
             full_name=data.full_name,
         )
         self.db.add(user)
-        await self.db.flush()
+        try:
+            await self.db.flush()
+        except IntegrityError as exc:
+            await self.db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Email already registered",
+            ) from exc
 
         return await self._issue_tokens(user)
 
@@ -60,7 +71,14 @@ class AuthService:
         result = await self.db.execute(select(User).where(User.email == data.email))
         user = result.scalar_one_or_none()
 
-        if not user or not verify_password(data.password, user.hashed_password):
+        if not user:
+            verify_password(data.password, _DUMMY_PASSWORD_HASH)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid email or password",
+            )
+
+        if not verify_password(data.password, user.hashed_password):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid email or password",
@@ -119,8 +137,22 @@ class AuthService:
                 detail="Refresh token expired",
             )
 
-        user_id = payload.get("sub")
-        result = await self.db.execute(select(User).where(User.id == UUID(user_id)))
+        subject = payload.get("sub")
+        try:
+            user_id = UUID(subject) if subject is not None else None
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid token payload",
+            ) from exc
+
+        if user_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid token payload",
+            )
+
+        result = await self.db.execute(select(User).where(User.id == user_id))
         user = result.scalar_one_or_none()
 
         if not user or not user.is_active:

@@ -37,6 +37,8 @@ async def lifespan(app: FastAPI):
     logger.info("Application shutdown complete")
 
 
+show_docs = settings.DEBUG if settings.ENABLE_API_DOCS is None else settings.ENABLE_API_DOCS
+
 # Create FastAPI application
 app = FastAPI(
     title=settings.APP_NAME,
@@ -61,8 +63,9 @@ Authorization: Bearer <access_token>
 ```
     """,
     version=settings.APP_VERSION,
-    docs_url="/docs",
-    redoc_url="/redoc",
+    docs_url="/docs" if show_docs else None,
+    redoc_url="/redoc" if show_docs else None,
+    openapi_url="/openapi.json" if show_docs else None,
     lifespan=lifespan,
 )
 
@@ -71,8 +74,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
 )
 
 # Request IDs on every request/response pair
@@ -85,8 +88,14 @@ app.state.limiter = limiter
 @app.exception_handler(RateLimitExceeded)
 async def rate_limit_exceeded_handler(request, exc):
     """Keep the rate-limit response in the common error envelope."""
+    retry_after = 60
+    limit_obj = getattr(exc, "limit", None)
+    if limit_obj is not None and getattr(limit_obj, "limit", None) is not None:
+        retry_after = int(limit_obj.limit.get_expiry())
+
     return JSONResponse(
         status_code=429,
+        headers={"Retry-After": str(retry_after)},
         content={
             "error": True,
             "status_code": 429,

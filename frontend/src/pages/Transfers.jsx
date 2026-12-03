@@ -24,12 +24,14 @@ import {
 } from 'react-icons/hi';
 
 const NUMBER_FMT = new Intl.NumberFormat();
+const IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const formatRows = (n) => (n === null || n === undefined ? '?' : NUMBER_FMT.format(n));
 
 function Transfers() {
   const [transfers, setTransfers] = useState([]);
   const [connections, setConnections] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
   const [showWizard, setShowWizard] = useState(false);
   const [wizardStep, setWizardStep] = useState(1);
   const [confirmCancel, setConfirmCancel] = useState(null);
@@ -71,9 +73,11 @@ function Transfers() {
       setWizardForm((prev) => ({
         ...prev,
         source_connection_id: sourceTableState.connId,
-        source_schema: sourceTableState.schema,
+        source_schema: sourceTableState.schema || '',
         source_table: sourceTableState.tableName,
       }));
+      loadSchemas(sourceTableState.connId, setSourceSchemas);
+      loadTables(sourceTableState.connId, sourceTableState.schema || '', setSourceTables);
       setShowWizard(true);
       setWizardStep(2);
     } else if (newParam === '1') {
@@ -171,7 +175,9 @@ function Transfers() {
   };
 
   const handleCreateTransfer = async () => {
+    if (submitting) return;
     setWizardErrors([]);
+    setSubmitting(true);
     try {
       const payload = {
         source_connection_id: wizardForm.source_connection_id,
@@ -208,8 +214,12 @@ function Transfers() {
         setWizardErrors(details.map((d) => `${d.field}: ${d.message}`));
         toast.error('Please fix the highlighted fields');
       } else {
-        toast.error(err.response?.data?.message || 'Failed to create transfer');
+        const msg = err.response?.data?.message || 'Failed to create transfer';
+        setWizardErrors([msg]);
+        toast.error(msg);
       }
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -471,6 +481,27 @@ function Transfers() {
                       setWizardErrors(['Please select target connection.']);
                       return;
                     }
+                    if (wizardStep === 3 && sourceColumns.length > 0) {
+                      const included = sourceColumns.filter((c) => columnSelection.include[c.name]);
+                      if (included.length === 0) {
+                        setWizardErrors(['Select at least one column to transfer.']);
+                        return;
+                      }
+                      const targetNames = included.map(
+                        (c) => columnSelection.rename[c.name]?.trim() || c.name,
+                      );
+                      const invalidName = targetNames.find((name) => !IDENTIFIER_RE.test(name));
+                      if (invalidName) {
+                        setWizardErrors([
+                          `Invalid target column name "${invalidName}". Use letters, numbers, and underscores only.`,
+                        ]);
+                        return;
+                      }
+                      if (new Set(targetNames).size !== targetNames.length) {
+                        setWizardErrors(['Target column names must be unique.']);
+                        return;
+                      }
+                    }
                     setWizardErrors([]);
                     if (wizardStep === 2 && !wizardForm.target_table) {
                       setWizardForm((prev) => ({ ...prev, target_table: prev.source_table }));
@@ -486,6 +517,7 @@ function Transfers() {
                   id="btn-start-transfer"
                   label="Start Transfer"
                   variant="primary"
+                  isLoading={submitting}
                   icon={<HiOutlinePlay aria-hidden="true" />}
                   onClick={handleCreateTransfer}
                 />
@@ -543,7 +575,12 @@ function Transfers() {
                       source_table: '',
                     }));
                     setSourceTables([]);
-                    loadSchemas(connId, setSourceSchemas);
+                    if (connId) {
+                      loadSchemas(connId, setSourceSchemas);
+                      loadTables(connId, '', setSourceTables);
+                    } else {
+                      setSourceSchemas([]);
+                    }
                   }}
                 >
                   <option value="">Select a connection</option>
@@ -679,8 +716,8 @@ function Transfers() {
                   }
                 />
                 <div id="wizard-target-table-hint" className="form-hint">
-                  Leave empty to use the same name as source. The table will be auto-created if it
-                  doesn&apos;t exist.
+                  Leave empty to use the same name as source. If the table already exists, its rows
+                  are replaced atomically upon completion; otherwise it will be created.
                 </div>
               </div>
             </div>
@@ -808,6 +845,10 @@ function Transfers() {
                     </div>
                   </div>
                 )}
+                <div className="transfer-summary-extra text-sm text-muted">
+                  Rows are staged first and published atomically. If the target table already
+                  exists, its existing rows will be replaced.
+                </div>
                 {(() => {
                   const mappings = buildColumnMappings();
                   if (!mappings) return null;

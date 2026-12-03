@@ -118,10 +118,10 @@ export const connectionsAPI = {
 export const discoveryAPI = {
   getSchemas: (connId) => client.get(`/discovery/${connId}/schemas`),
   getTables: (connId, schema) => client.get(`/discovery/${connId}/tables`, { params: { schema } }),
-  getColumns: (connId, table, schema) =>
-    client.get(`/discovery/${connId}/tables/${table}/columns`, { params: { schema } }),
-  previewData: (connId, table, params) =>
-    client.get(`/discovery/${connId}/tables/${table}/preview`, { params }),
+  getColumns: (connId, table, schema, signal) =>
+    client.get(`/discovery/${connId}/tables/${table}/columns`, { params: { schema }, signal }),
+  previewData: (connId, table, params, signal) =>
+    client.get(`/discovery/${connId}/tables/${table}/preview`, { params, signal }),
   getRowCount: (connId, table, schema) =>
     client.get(`/discovery/${connId}/tables/${table}/count`, { params: { schema } }),
 };
@@ -133,6 +133,7 @@ export const transfersAPI = {
   get: (id, signal) => client.get(`/transfers/${id}`, { signal }),
   getLogs: (id, signal) => client.get(`/transfers/${id}/logs`, { signal }),
   cancel: (id) => client.post(`/transfers/${id}/cancel`),
+  delete: (id) => client.delete(`/transfers/${id}`),
 };
 
 // Monitoring API

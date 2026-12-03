@@ -12,7 +12,8 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // Check for existing token on mount
+    // Restore persisted user optimistically, then revalidate /auth/me so role
+    // promotions or account deactivations take effect without re-login.
     const token = localStorage.getItem('access_token');
     const savedUser = localStorage.getItem('user');
     if (token && savedUser) {
@@ -23,6 +24,31 @@ export function AuthProvider({ children }) {
       }
     }
     setLoading(false);
+
+    if (!token) return undefined;
+
+    let cancelled = false;
+    authAPI
+      .getProfile()
+      .then((res) => {
+        if (cancelled || !res?.data) return;
+        localStorage.setItem('user', JSON.stringify(res.data));
+        setUser(res.data);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        const status = err?.response?.status;
+        if (status === 401 || status === 403) {
+          localStorage.removeItem('access_token');
+          localStorage.removeItem('refresh_token');
+          localStorage.removeItem('user');
+          setUser(null);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const login = async (email, password) => {
