@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import settings
 from app.enums import DatabaseType, LogLevel, TransferStatus
+from app.network_safety import validate_remote_host
 from app.security import decrypt_value
 from app.sql_utils import (
     configure_readonly_session,
@@ -385,10 +386,15 @@ def execute_transfer(self, job_id: str):
         if not source_conn or not target_conn:
             raise ValueError("Source or target connection not found")
 
+        source_host = decrypt_value(source_conn["host"])
+        target_host = decrypt_value(target_conn["host"])
+        validate_remote_host(source_host, source_conn["port"])
+        validate_remote_host(target_host, target_conn["port"])
+
         # Build connection URLs and engines
         source_url = _build_url(
             source_conn["db_type"],
-            decrypt_value(source_conn["host"]),
+            source_host,
             source_conn["port"],
             source_conn["database_name"],
             decrypt_value(source_conn["username"]),
@@ -396,7 +402,7 @@ def execute_transfer(self, job_id: str):
         )
         target_url = _build_url(
             target_conn["db_type"],
-            decrypt_value(target_conn["host"]),
+            target_host,
             target_conn["port"],
             target_conn["database_name"],
             decrypt_value(target_conn["username"]),

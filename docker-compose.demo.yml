@@ -7,6 +7,14 @@
 # Then sign in at http://localhost:5173 and explore the seeded data.
 
 services:
+  backend:
+    environment:
+      ALLOWED_INTERNAL_HOSTS: '["demo-postgres","demo-mysql"]'
+
+  worker:
+    environment:
+      ALLOWED_INTERNAL_HOSTS: '["demo-postgres","demo-mysql"]'
+
   demo-postgres:
     image: postgres:16-alpine
     environment:

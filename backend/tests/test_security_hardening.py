@@ -322,3 +322,62 @@ def test_settings_secret_and_fernet_validation():
         _env_file=None,
     )
     assert prod.DEBUG is False
+
+
+def test_ssrf_host_policy_blocks_metadata_and_private_hosts(monkeypatch):
+    import pytest
+
+    from app import network_safety
+    from app.network_safety import UnsafeHostError, validate_remote_host
+
+    # Cloud metadata is blocked even in DEBUG mode
+    monkeypatch.setattr(network_safety.settings, "DEBUG", True)
+    for bad in ("169.254.169.254", "metadata.google.internal", "100.100.100.200"):
+        with pytest.raises(UnsafeHostError):
+            validate_remote_host(bad, 5432)
+
+    # Production blocks loopback/private/internal platform hosts by default
+    monkeypatch.setattr(network_safety.settings, "DEBUG", False)
+    monkeypatch.setattr(network_safety.settings, "ALLOW_PRIVATE_NETWORK_HOSTS", False)
+    monkeypatch.setattr(network_safety.settings, "ALLOWED_INTERNAL_HOSTS", [])
+
+    for bad in ("127.0.0.1", "10.0.0.5", "192.168.1.10", "localhost"):
+        with pytest.raises(UnsafeHostError):
+            validate_remote_host(bad, 5432)
+
+    # DNS rebinding / hostname resolving to loopback is rejected
+    monkeypatch.setattr(
+        network_safety,
+        "_resolve_ips",
+        lambda host, _port: (
+            [__import__("ipaddress").ip_address("127.0.0.1")] if host == "rebind.example" else []
+        ),
+    )
+    with pytest.raises(UnsafeHostError):
+        validate_remote_host("rebind.example", 5432)
+
+    # Explicit allowlist permits named Docker demo host
+    monkeypatch.setattr(network_safety.settings, "ALLOWED_INTERNAL_HOSTS", ["demo-postgres"])
+    assert validate_remote_host("demo-postgres", 5432) == "demo-postgres"
+
+    # Opt-in private network flag allows RFC1918 DBs
+    monkeypatch.setattr(network_safety.settings, "ALLOW_PRIVATE_NETWORK_HOSTS", True)
+    assert validate_remote_host("10.0.0.5", 5432) == "10.0.0.5"
+
+
+async def test_connection_create_blocks_metadata_endpoint(client, auth_headers):
+    response = await client.post(
+        "/api/connections",
+        headers=auth_headers,
+        json={
+            "name": "Metadata",
+            "db_type": "postgresql",
+            "host": "169.254.169.254",
+            "port": 5432,
+            "database_name": "app",
+            "username": "app",
+            "password": "secret",
+        },
+    )
+    assert response.status_code == 400
+    assert "metadata" in response.json()["message"].lower()

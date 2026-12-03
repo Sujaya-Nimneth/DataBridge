@@ -17,6 +17,7 @@ from sqlalchemy.pool import NullPool
 from app.enums import ConnectionStatus, DatabaseType
 from app.models.connection import DatabaseConnection
 from app.models.transfer import TransferJob
+from app.network_safety import UnsafeHostError, validate_remote_host
 from app.schemas.connection import (
     ConnectionCreate,
     ConnectionResponse,
@@ -76,6 +77,7 @@ class ConnectionService:
 
     async def create_connection(self, user_id: UUID, data: ConnectionCreate) -> ConnectionResponse:
         """Create a new database connection with encrypted credentials."""
+        validate_remote_host(data.host, data.port)
         conn = DatabaseConnection(
             user_id=user_id,
             name=data.name,
@@ -113,6 +115,10 @@ class ConnectionService:
     ) -> ConnectionResponse:
         """Update an existing connection."""
         conn = await self._get_connection_or_404(connection_id, user_id)
+
+        target_host = data.host if data.host is not None else decrypt_value(conn.host)
+        target_port = data.port if data.port is not None else conn.port
+        validate_remote_host(target_host, target_port)
 
         if data.name is not None:
             conn.name = data.name
@@ -183,6 +189,7 @@ class ConnectionService:
         engine = None
 
         try:
+            validate_remote_host(decrypt_value(conn.host), conn.port)
             url = self.build_url(conn, sync=True)
             engine = create_engine(
                 url,
@@ -207,6 +214,8 @@ class ConnectionService:
                 latency_ms=round(latency, 1),
             )
 
+        except UnsafeHostError:
+            raise
         except Exception as e:
             # Driver messages can embed hosts, users and DSN fragments; keep
             # the full detail in server logs and store a scrubbed summary.
@@ -260,6 +269,7 @@ class ConnectionService:
         Return a pooled engine for a remote connection, reusing a cached one
         when the credentials and endpoint are unchanged.
         """
+        validate_remote_host(decrypt_value(conn.host), conn.port)
         key = str(conn.id)
         fingerprint = self._fingerprint(conn)
 

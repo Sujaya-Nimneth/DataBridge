@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     TRANSFER_MAX_PREVIEW_ROWS: int = 100
     REMOTE_QUERY_TIMEOUT_MS: int = 15000
 
+    # Network / SSRF Policy for user-configured database connections
+    ALLOW_PRIVATE_NETWORK_HOSTS: bool = False
+    ALLOWED_INTERNAL_HOSTS: list[str] = []
+
     # Connection Pool
     POOL_SIZE: int = 5
     MAX_OVERFLOW: int = 10
