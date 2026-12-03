@@ -9,6 +9,7 @@
 
 import { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { parseApiError } from '../utils/errors';
 import toast from 'react-hot-toast';
 import { Card } from '@astryxdesign/core/Card';
 import { Heading, Text } from '@astryxdesign/core/Text';
@@ -35,6 +36,30 @@ function Login() {
     setFieldError(null);
     setServerError(null);
 
+    if (isRegister && !form.fullName.trim()) {
+      setFieldError({ field: 'fullName', message: 'Full name is required.' });
+      document.getElementById('input-fullname')?.focus();
+      return;
+    }
+
+    if (!form.email.trim()) {
+      setFieldError({ field: 'email', message: 'Email address is required.' });
+      document.getElementById('input-email')?.focus();
+      return;
+    }
+
+    if (!form.password) {
+      setFieldError({ field: 'password', message: 'Password is required.' });
+      document.getElementById('input-password')?.focus();
+      return;
+    }
+
+    if (isRegister && form.password.length < 8) {
+      setFieldError({ field: 'password', message: 'Password must be at least 8 characters.' });
+      document.getElementById('input-password')?.focus();
+      return;
+    }
+
     if (isRegister && form.password !== form.confirmPassword) {
       setFieldError({ field: 'confirmPassword', message: 'Passwords do not match.' });
       document.getElementById('input-confirm-password')?.focus();
@@ -51,11 +76,25 @@ function Login() {
         toast.success('Signed in');
       }
     } catch (err) {
-      const message =
-        err.response?.data?.message ||
-        err.response?.data?.detail ||
-        'Check your email and password, then try again.';
-      setServerError(message);
+      const { fieldErrors, message } = parseApiError(
+        err,
+        'Check your email and password, then try again.',
+      );
+      const firstField = ['full_name', 'email', 'password'].find((f) => fieldErrors[f]);
+      if (firstField) {
+        const mappedField = firstField === 'full_name' ? 'fullName' : firstField;
+        const inputId =
+          mappedField === 'fullName'
+            ? 'input-fullname'
+            : mappedField === 'email'
+              ? 'input-email'
+              : 'input-password';
+        setFieldError({ field: mappedField, message: fieldErrors[firstField] });
+        document.getElementById(inputId)?.focus();
+      }
+      if (!firstField || Object.keys(fieldErrors).length > 1) {
+        setServerError(message);
+      }
     } finally {
       setLoading(false);
     }
@@ -116,6 +155,11 @@ function Login() {
                   hasSpellCheck={false}
                   value={form.fullName}
                   onChange={(value) => updateForm('fullName', value)}
+                  status={
+                    fieldError?.field === 'fullName'
+                      ? { type: 'error', message: fieldError.message }
+                      : undefined
+                  }
                 />
               )}
 
@@ -128,6 +172,11 @@ function Login() {
                 hasSpellCheck={false}
                 value={form.email}
                 onChange={(value) => updateForm('email', value)}
+                status={
+                  fieldError?.field === 'email'
+                    ? { type: 'error', message: fieldError.message }
+                    : undefined
+                }
               />
 
               <TextInput
@@ -139,6 +188,11 @@ function Login() {
                 value={form.password}
                 onChange={(value) => updateForm('password', value)}
                 description={isRegister ? 'At least 8 characters.' : undefined}
+                status={
+                  fieldError?.field === 'password'
+                    ? { type: 'error', message: fieldError.message }
+                    : undefined
+                }
               />
 
               {isRegister && (
