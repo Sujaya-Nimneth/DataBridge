@@ -54,9 +54,12 @@ export function AuthProvider({ children }) {
   };
 
   const logout = () => {
-    // Revoke refresh tokens server-side (best effort — tokens are cleared
-    // locally regardless so the session ends immediately).
-    authAPI.logout().catch(() => {});
+    // Capture the token before clearing localStorage so Axios still attaches
+    // the Authorization header when revoking refresh tokens server-side.
+    const token = localStorage.getItem('access_token');
+    if (token) {
+      authAPI.logout(token).catch(() => {});
+    }
     localStorage.removeItem('access_token');
     localStorage.removeItem('refresh_token');
     localStorage.removeItem('user');

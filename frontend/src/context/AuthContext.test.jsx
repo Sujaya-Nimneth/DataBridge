@@ -92,6 +92,7 @@ describe('AuthContext', () => {
     });
 
     expect(logoutMock).toHaveBeenCalledTimes(1);
+    expect(logoutMock).toHaveBeenCalledWith('access-1');
     expect(localStorage.getItem('access_token')).toBeNull();
     expect(screen.getByTestId('user').textContent).toBe('anonymous');
   });

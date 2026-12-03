@@ -1,5 +1,7 @@
 """End-to-end smoke coverage of the monitoring and transfer APIs."""
 
+from uuid import UUID
+
 import pytest
 from sqlalchemy import select
 
@@ -80,9 +82,50 @@ async def test_metrics_returns_seven_days(client, auth_headers, session_factory)
     assert response.status_code == 200
     body = response.json()
     assert len(body["daily_transfers"]) == 7
+    dates = [day["date"] for day in body["daily_transfers"]]
+    assert dates == sorted(dates), "daily_transfers must be ordered oldest to newest"
     assert sum(day["count"] for day in body["daily_transfers"]) == 1
     assert body["status_counts"]["completed"] == 1
     assert set(body["status_counts"]) == {"pending", "running", "completed", "failed", "cancelled"}
+
+
+async def test_dashboard_excludes_deactivated_connections_from_active(
+    client, auth_headers, session_factory
+):
+    from app.enums import ConnectionStatus
+
+    conn_resp = await client.post(
+        "/api/connections",
+        json={
+            "name": "TestedConn",
+            "db_type": "postgresql",
+            "host": "localhost",
+            "port": 5432,
+            "database_name": "app",
+            "username": "u",
+            "password": "p",
+        },
+        headers=auth_headers,
+    )
+    conn_id = conn_resp.json()["id"]
+
+    async with session_factory() as session:
+        row = (
+            await session.execute(
+                select(DatabaseConnection).where(DatabaseConnection.id == UUID(conn_id))
+            )
+        ).scalar_one()
+        row.last_test_status = ConnectionStatus.SUCCESS
+        await session.commit()
+
+    stats_active = (await client.get("/api/monitoring/dashboard", headers=auth_headers)).json()
+    assert stats_active["total_connections"] == 1
+    assert stats_active["active_connections"] == 1
+
+    await client.put(f"/api/connections/{conn_id}", json={"is_active": False}, headers=auth_headers)
+    stats_inactive = (await client.get("/api/monitoring/dashboard", headers=auth_headers)).json()
+    assert stats_inactive["total_connections"] == 1
+    assert stats_inactive["active_connections"] == 0
 
 
 async def test_activity_feed_includes_connection_names(client, auth_headers, session_factory):
@@ -161,3 +204,77 @@ async def test_invalid_transfer_filter_is_rejected(client, auth_headers):
     )
 
     assert response.status_code == 400
+
+
+async def test_create_transfer_commits_job_before_celery_dispatch(
+    client, auth_headers, session_factory, monkeypatch
+):
+    from types import SimpleNamespace
+    from uuid import UUID
+
+    import anyio.from_thread
+
+    src_resp = await client.post(
+        "/api/connections",
+        json={
+            "name": "SrcConn",
+            "db_type": "postgresql",
+            "host": "localhost",
+            "port": 5432,
+            "database_name": "src",
+            "username": "u",
+            "password": "p",
+        },
+        headers=auth_headers,
+    )
+    tgt_resp = await client.post(
+        "/api/connections",
+        json={
+            "name": "TgtConn",
+            "db_type": "mysql",
+            "host": "localhost",
+            "port": 3306,
+            "database_name": "tgt",
+            "username": "u",
+            "password": "p",
+        },
+        headers=auth_headers,
+    )
+    src_id = src_resp.json()["id"]
+    tgt_id = tgt_resp.json()["id"]
+
+    seen_in_independent_session: list[tuple[str, str]] = []
+
+    async def _check_job_committed(job_id_str: str):
+        async with session_factory() as independent_session:
+            row = (
+                await independent_session.execute(
+                    select(TransferJob).where(TransferJob.id == UUID(job_id_str))
+                )
+            ).scalar_one_or_none()
+            assert row is not None, "TransferJob must be committed before Celery dispatch"
+            seen_in_independent_session.append((str(row.id), row.status.value))
+
+    def fake_delay(job_id_str: str):
+        anyio.from_thread.run(_check_job_committed, job_id_str)
+        return SimpleNamespace(id="celery-task-123")
+
+    monkeypatch.setattr("app.workers.transfer_tasks.execute_transfer.delay", fake_delay)
+
+    response = await client.post(
+        "/api/transfers",
+        json={
+            "source_connection_id": src_id,
+            "source_table": "orders",
+            "target_connection_id": tgt_id,
+            "target_table": "orders_copy",
+        },
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["status"] == "pending"
+    assert body["source_connection_name"] == "SrcConn"
+    assert body["target_connection_name"] == "TgtConn"
+    assert seen_in_independent_session == [(body["id"], "pending")]

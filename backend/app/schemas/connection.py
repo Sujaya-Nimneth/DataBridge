@@ -13,11 +13,11 @@ class ConnectionCreate(BaseModel):
 
     name: str = Field(..., min_length=1, max_length=255)
     db_type: str = Field(..., pattern="^(postgresql|mysql)$")
-    host: str = Field(..., min_length=1)
+    host: str = Field(..., min_length=1, max_length=255)
     port: int = Field(..., ge=1, le=65535)
     database_name: str = Field(..., min_length=1, max_length=255)
-    username: str = Field(..., min_length=1)
-    password: str = Field(..., min_length=1)
+    username: str = Field(..., min_length=1, max_length=255)
+    password: str = Field(..., min_length=1, max_length=1024)
     ssl_enabled: bool = False
 
 
@@ -25,11 +25,11 @@ class ConnectionUpdate(BaseModel):
     """Schema for updating an existing connection."""
 
     name: str | None = Field(None, min_length=1, max_length=255)
-    host: str | None = Field(None, min_length=1)
+    host: str | None = Field(None, min_length=1, max_length=255)
     port: int | None = Field(None, ge=1, le=65535)
     database_name: str | None = Field(None, min_length=1, max_length=255)
-    username: str | None = Field(None, min_length=1)
-    password: str | None = None
+    username: str | None = Field(None, min_length=1, max_length=255)
+    password: str | None = Field(None, min_length=1, max_length=1024)
     ssl_enabled: bool | None = None
     is_active: bool | None = None
 

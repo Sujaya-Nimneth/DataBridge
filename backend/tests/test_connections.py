@@ -169,3 +169,42 @@ async def test_invalid_filter_is_rejected_on_preview(client, auth_headers):
 
     assert response.status_code == 400
     assert "disallowed" in response.json()["message"].lower()
+
+
+async def test_connection_update_rejects_empty_password(client, auth_headers):
+    created = await _create_connection(client, auth_headers)
+
+    response = await client.put(
+        f"/api/connections/{created['id']}",
+        json={"password": ""},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 422
+
+
+async def test_connection_update_ssl_change_resets_test_status(
+    client, auth_headers, session_factory
+):
+    from app.enums import ConnectionStatus
+    from app.models.connection import DatabaseConnection
+
+    created = await _create_connection(client, auth_headers)
+
+    async with session_factory() as session:
+        row = (
+            await session.execute(
+                select(DatabaseConnection).where(DatabaseConnection.id == UUID(created["id"]))
+            )
+        ).scalar_one()
+        row.last_test_status = ConnectionStatus.SUCCESS
+        await session.commit()
+
+    updated = await client.put(
+        f"/api/connections/{created['id']}",
+        json={"ssl_enabled": False},
+        headers=auth_headers,
+    )
+
+    assert updated.status_code == 200
+    assert updated.json()["last_test_status"] == "unknown"

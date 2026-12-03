@@ -25,35 +25,61 @@ client.interceptors.request.use(
   (error) => Promise.reject(error),
 );
 
-// Response interceptor: handle 401 and token refresh
+const SKIP_REFRESH_PATHS = ['/auth/login', '/auth/register', '/auth/refresh', '/auth/logout'];
+
+let refreshPromise = null;
+
+function clearSessionAndRedirect() {
+  localStorage.removeItem('access_token');
+  localStorage.removeItem('refresh_token');
+  localStorage.removeItem('user');
+  window.location.href = '/login';
+}
+
+// Response interceptor: handle 401 and token refresh with single-flight lock
 client.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
+    const isAuthEndpoint = SKIP_REFRESH_PATHS.some((path) => originalRequest?.url?.includes(path));
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (
+      error.response?.status === 401 &&
+      originalRequest &&
+      !originalRequest._retry &&
+      !isAuthEndpoint
+    ) {
       originalRequest._retry = true;
 
+      const refreshToken = localStorage.getItem('refresh_token');
+      if (!refreshToken) {
+        clearSessionAndRedirect();
+        return Promise.reject(error);
+      }
+
       try {
-        const refreshToken = localStorage.getItem('refresh_token');
-        if (refreshToken) {
-          const response = await axios.post(`${API_BASE_URL}/auth/refresh`, {
-            refresh_token: refreshToken,
-          });
-
-          const { access_token, refresh_token } = response.data;
-          localStorage.setItem('access_token', access_token);
-          localStorage.setItem('refresh_token', refresh_token);
-
-          originalRequest.headers.Authorization = `Bearer ${access_token}`;
-          return client(originalRequest);
+        if (!refreshPromise) {
+          refreshPromise = axios
+            .post(`${API_BASE_URL}/auth/refresh`, {
+              refresh_token: refreshToken,
+            })
+            .then((response) => {
+              const { access_token, refresh_token } = response.data;
+              localStorage.setItem('access_token', access_token);
+              localStorage.setItem('refresh_token', refresh_token);
+              return access_token;
+            })
+            .finally(() => {
+              refreshPromise = null;
+            });
         }
+
+        const newAccessToken = await refreshPromise;
+        originalRequest.headers = originalRequest.headers || {};
+        originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
+        return client(originalRequest);
       } catch (refreshError) {
-        // Refresh failed, clear tokens and redirect to login
-        localStorage.removeItem('access_token');
-        localStorage.removeItem('refresh_token');
-        localStorage.removeItem('user');
-        window.location.href = '/login';
+        clearSessionAndRedirect();
         return Promise.reject(refreshError);
       }
     }
@@ -69,7 +95,12 @@ export const authAPI = {
   register: (data) => client.post('/auth/register', data),
   login: (data) => client.post('/auth/login', data),
   refresh: (refreshToken) => client.post('/auth/refresh', { refresh_token: refreshToken }),
-  logout: () => client.post('/auth/logout'),
+  logout: (token) =>
+    client.post(
+      '/auth/logout',
+      null,
+      token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
+    ),
   getProfile: () => client.get('/auth/me'),
 };
 

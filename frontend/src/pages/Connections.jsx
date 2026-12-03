@@ -7,6 +7,7 @@ import { connectionsAPI } from '../api/client';
 import Modal from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
 import { EmptyState, InlineError } from '../components/States';
+import { parseApiError } from '../utils/errors';
 import { Heading } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import toast from 'react-hot-toast';
@@ -17,6 +18,15 @@ import {
   HiOutlineStatusOnline,
   HiOutlineDatabase,
 } from 'react-icons/hi';
+
+const FIELD_INPUT_IDS = {
+  name: 'input-conn-name',
+  host: 'input-conn-host',
+  port: 'input-port',
+  database_name: 'input-conn-db',
+  username: 'input-conn-user',
+  password: 'input-conn-pass',
+};
 
 const TESTED_DATE_FMT = new Intl.DateTimeFormat(undefined, {
   dateStyle: 'medium',
@@ -73,6 +83,7 @@ function Connections() {
 
   const openCreate = () => {
     resetForm();
+    setFormErrors({});
     setShowModal(true);
   };
 
@@ -87,6 +98,7 @@ function Connections() {
       password: '',
       ssl_enabled: conn.ssl_enabled,
     });
+    setFormErrors({});
     setEditConn(conn);
     setShowModal(true);
   };
@@ -115,11 +127,17 @@ function Connections() {
       setShowModal(false);
       loadConnections();
     } catch (err) {
-      const details = err.response?.data?.details;
-      if (Array.isArray(details) && details.length > 0) {
-        setFormErrors(Object.fromEntries(details.map((d) => [d.field, d.message])));
+      const { fieldErrors, message } = parseApiError(err, 'Check the fields and try again.');
+      if (Object.keys(fieldErrors).length > 0) {
+        const hasUnmapped = Object.keys(fieldErrors).some((key) => !FIELD_INPUT_IDS[key]);
+        setFormErrors(hasUnmapped ? { ...fieldErrors, _form: message } : fieldErrors);
+        const firstInputKey = Object.keys(fieldErrors).find((key) => FIELD_INPUT_IDS[key]);
+        if (firstInputKey) {
+          document.getElementById(FIELD_INPUT_IDS[firstInputKey])?.focus();
+        }
       } else {
-        toast.error(err.response?.data?.message || 'Check the fields and try again.');
+        setFormErrors({ _form: message });
+        toast.error(message);
       }
     }
   };
@@ -415,8 +433,15 @@ function Connections() {
                 autoComplete="off"
                 spellCheck={false}
                 onChange={(e) => setForm({ ...form, database_name: e.target.value })}
+                aria-invalid={formErrors.database_name ? 'true' : undefined}
+                aria-describedby={formErrors.database_name ? 'err-conn-db' : undefined}
                 required
               />
+              {formErrors.database_name && (
+                <span className="form-error" id="err-conn-db" role="alert">
+                  {formErrors.database_name}
+                </span>
+              )}
             </div>
             <div className="form-row">
               <div className="form-group">
@@ -431,8 +456,15 @@ function Connections() {
                   autoComplete="off"
                   spellCheck={false}
                   onChange={(e) => setForm({ ...form, username: e.target.value })}
+                  aria-invalid={formErrors.username ? 'true' : undefined}
+                  aria-describedby={formErrors.username ? 'err-conn-user' : undefined}
                   required
                 />
+                {formErrors.username && (
+                  <span className="form-error" id="err-conn-user" role="alert">
+                    {formErrors.username}
+                  </span>
+                )}
               </div>
               <div className="form-group">
                 <label className="form-label" htmlFor="input-conn-pass">
@@ -446,12 +478,19 @@ function Connections() {
                   value={form.password}
                   placeholder={editConn ? 'Leave blank to keep…' : 'Enter password…'}
                   onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  aria-describedby="hint-conn-pass"
+                  aria-invalid={formErrors.password ? 'true' : undefined}
+                  aria-describedby={formErrors.password ? 'err-conn-pass' : 'hint-conn-pass'}
                   required={!editConn}
                 />
-                <span className="form-hint" id="hint-conn-pass">
-                  {editConn ? 'Leave blank to keep the stored password.' : 'Stored encrypted.'}
-                </span>
+                {formErrors.password ? (
+                  <span className="form-error" id="err-conn-pass" role="alert">
+                    {formErrors.password}
+                  </span>
+                ) : (
+                  <span className="form-hint" id="hint-conn-pass">
+                    {editConn ? 'Leave blank to keep the stored password.' : 'Stored encrypted.'}
+                  </span>
+                )}
               </div>
             </div>
             <label className="form-checkbox">

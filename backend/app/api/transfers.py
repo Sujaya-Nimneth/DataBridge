@@ -27,7 +27,7 @@ async def create_transfer(
     Create and start a data transfer job.
 
     The transfer runs asynchronously via Celery workers.
-    Returns the job details with a status of 'running'.
+    Returns the job details with a status of 'pending'.
     Poll the GET endpoint for progress updates.
     """
     service = TransferService(db)

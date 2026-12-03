@@ -35,7 +35,7 @@ services:
       DATABASE_SYNC_URL: postgresql+psycopg2://databridge:databridge@db:5432/databridge
       REDIS_URL: redis://redis:6379/0
       SECRET_KEY: dev-secret-key-change-in-production-minimum-32-chars
-      ENCRYPTION_KEY: dev-encryption-key-change-in-production
+      ENCRYPTION_KEY: RGF0YUJyaWRnZS1leGFtcGxlLWtleS1kb250LXVzZSE=
       DEBUG: "true"
       CORS_ORIGINS: '["http://localhost:5173"]'
     ports:
@@ -60,7 +60,7 @@ services:
       DATABASE_SYNC_URL: postgresql+psycopg2://databridge:databridge@db:5432/databridge
       REDIS_URL: redis://redis:6379/0
       SECRET_KEY: dev-secret-key-change-in-production-minimum-32-chars
-      ENCRYPTION_KEY: dev-encryption-key-change-in-production
+      ENCRYPTION_KEY: RGF0YUJyaWRnZS1leGFtcGxlLWtleS1kb250LXVzZSE=
     volumes:
       - ./backend:/app
     depends_on:

@@ -97,4 +97,24 @@ describe('Login page', () => {
     resolveLogin({});
     await waitFor(() => expect(submit).not.toHaveAttribute('aria-disabled'));
   });
+
+  it('surfaces backend 422 field validation details on the matching input', async () => {
+    loginMock.mockRejectedValue({
+      response: {
+        status: 422,
+        data: {
+          message: 'Validation error',
+          details: [{ field: 'body → email', message: 'value is not a valid email address' }],
+        },
+      },
+    });
+    renderLogin();
+    const user = userEvent.setup();
+
+    await user.type(screen.getByLabelText('Email Address'), 'bad-email');
+    await user.type(screen.getByLabelText('Password'), 'supersecret123');
+    await user.click(screen.getByRole('button', { name: 'Sign In' }));
+
+    expect(await screen.findByText('value is not a valid email address')).toBeInTheDocument();
+  });
 });

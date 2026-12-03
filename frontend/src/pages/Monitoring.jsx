@@ -167,7 +167,7 @@ function Monitoring() {
                   <h2 className="card-title" id="distribution-title">
                     Transfer status
                   </h2>
-                  <span className="card-subtitle">Last 7 days</span>
+                  <span className="card-subtitle">All time</span>
                 </div>
                 {metrics?.status_counts && Object.keys(metrics.status_counts).length > 0 ? (
                   <div className="distribution-list">
@@ -209,7 +209,8 @@ function Monitoring() {
                   {metrics?.daily_transfers?.map((day) => {
                     const heightPct =
                       maxDailyCount > 0 ? Math.max((day.count / maxDailyCount) * 100, 3) : 3;
-                    const date = new Date(day.date);
+                    const [year, month, dayOfMonth] = day.date.split('-').map(Number);
+                    const date = new Date(year, month - 1, dayOfMonth);
                     const label = WEEKDAY_FMT.format(date);
                     const full = DATE_MEDIUM_FMT.format(date);
                     return (

@@ -145,7 +145,7 @@ class ConnectionService:
         # toggling activation does not discard a known-good test result.
         endpoint_changed = any(
             getattr(data, field) is not None
-            for field in ("host", "port", "database_name", "username", "password")
+            for field in ("host", "port", "database_name", "username", "password", "ssl_enabled")
         )
         if endpoint_changed:
             conn.last_test_status = ConnectionStatus.UNKNOWN
