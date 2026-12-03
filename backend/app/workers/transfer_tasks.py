@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from typing import cast
 
 import pymysql.cursors
+from celery.signals import worker_process_shutdown
 from sqlalchemy import (
     JSON,
     Column,
@@ -68,6 +69,16 @@ def _get_app_session() -> Session:
         )
         _app_session_factory = sessionmaker(bind=_app_engine)
     return _app_session_factory()
+
+
+@worker_process_shutdown.connect
+def _dispose_app_engine(**_kwargs) -> None:
+    """Dispose the worker process DB engine cleanly on shutdown."""
+    global _app_engine, _app_session_factory
+    if _app_engine is not None:
+        _app_engine.dispose()
+        _app_engine = None
+    _app_session_factory = None
 
 
 def _build_url(db_type, host, port, database_name, username, password):
@@ -674,30 +685,82 @@ def reap_stale_transfers():
     """
     session = _get_app_session()
     now = datetime.now(UTC)
+    running_msg = "Worker stopped responding; job reaped"
+    pending_msg = "Transfer was never dispatched; job reaped"
     try:
+        running_cutoff = now - STALE_RUNNING_AFTER
+        pending_cutoff = now - STALE_PENDING_AFTER
+
+        running_ids = [
+            row[0]
+            for row in session.execute(
+                text(
+                    "SELECT id FROM transfer_jobs WHERE status = 'running' AND started_at < :cutoff"
+                ),
+                {"cutoff": running_cutoff},
+            ).all()
+        ]
         stale_running = cast(
             "CursorResult",
             session.execute(
                 text(
                     "UPDATE transfer_jobs SET status = 'failed', "
-                    "error_message = 'Worker stopped responding; job reaped', "
-                    "completed_at = :now WHERE status = 'running' AND started_at < :cutoff"
+                    "error_message = :msg, completed_at = :now "
+                    "WHERE status = 'running' AND started_at < :cutoff"
                 ),
-                {"now": now, "cutoff": now - STALE_RUNNING_AFTER},
+                {"msg": running_msg, "now": now, "cutoff": running_cutoff},
             ),
         ).rowcount
 
+        pending_ids = [
+            row[0]
+            for row in session.execute(
+                text(
+                    "SELECT id FROM transfer_jobs WHERE status = 'pending' AND created_at < :cutoff"
+                ),
+                {"cutoff": pending_cutoff},
+            ).all()
+        ]
         stale_pending = cast(
             "CursorResult",
             session.execute(
                 text(
                     "UPDATE transfer_jobs SET status = 'failed', "
-                    "error_message = 'Transfer was never dispatched; job reaped', "
-                    "completed_at = :now WHERE status = 'pending' AND created_at < :cutoff"
+                    "error_message = :msg, completed_at = :now "
+                    "WHERE status = 'pending' AND created_at < :cutoff"
                 ),
-                {"now": now, "cutoff": now - STALE_PENDING_AFTER},
+                {"msg": pending_msg, "now": now, "cutoff": pending_cutoff},
             ),
         ).rowcount
+
+        for reaped_id in running_ids:
+            session.execute(
+                text(
+                    "INSERT INTO transfer_logs (id, transfer_job_id, level, message, timestamp) "
+                    "VALUES (:id, :job_id, :level, :message, :ts)"
+                ),
+                {
+                    "id": str(uuid.uuid4()),
+                    "job_id": str(reaped_id),
+                    "level": LogLevel.ERROR.value,
+                    "message": running_msg,
+                    "ts": now,
+                },
+            )
+        for reaped_id in pending_ids:
+            session.execute(
+                text(
+                    "INSERT INTO transfer_logs (id, transfer_job_id, level, message, timestamp) "
+                    "VALUES (:id, :job_id, :level, :message, :ts)"
+                ),
+                {
+                    "id": str(uuid.uuid4()),
+                    "job_id": str(reaped_id),
+                    "level": LogLevel.ERROR.value,
+                    "message": pending_msg,
+                    "ts": now,
+                },
+            )
 
         session.commit()
         if stale_running or stale_pending:
@@ -707,6 +770,27 @@ def reap_stale_transfers():
                 stale_pending,
             )
         return {"stale_running": stale_running, "stale_pending": stale_pending}
+    finally:
+        session.close()
+
+
+@celery_app.task(name="workers.purge_expired_refresh_tokens")
+def purge_expired_refresh_tokens():
+    """Delete expired refresh tokens on a daily schedule."""
+    session = _get_app_session()
+    try:
+        result = cast(
+            "CursorResult",
+            session.execute(
+                text("DELETE FROM refresh_tokens WHERE expires_at <= :now"),
+                {"now": datetime.now(UTC)},
+            ),
+        )
+        session.commit()
+        deleted = result.rowcount or 0
+        if deleted:
+            logger.info("Purged %d expired refresh tokens", deleted)
+        return {"deleted": deleted}
     finally:
         session.close()
 

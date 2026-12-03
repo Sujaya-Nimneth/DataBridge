@@ -35,6 +35,7 @@ from app.workers.transfer_tasks import (
     _publish_staging,
     _staging_table_name,
     execute_transfer,
+    purge_expired_refresh_tokens,
     reap_stale_transfers,
 )
 
@@ -542,3 +543,39 @@ def test_reaper_fails_stale_jobs_but_keeps_fresh_ones(worker_env):
     assert "stopped responding" in by_id[stale_running]["error_message"]
     assert by_id[stale_pending]["status"] == "failed"
     assert by_id[fresh_running]["status"] == "running"
+    assert any("reaped" in log["message"] for log in fetch_logs(worker_env, stale_running))
+    assert any("reaped" in log["message"] for log in fetch_logs(worker_env, stale_pending))
+
+
+def test_purge_expired_refresh_tokens_removes_only_expired(worker_env):
+    from app.models.refresh_token import RefreshToken
+
+    engine = worker_env["app_engine"]
+    session = sessionmaker(bind=engine)()
+    user = User(email=f"{uuid.uuid4().hex[:8]}@purge.test", hashed_password="x", full_name="P")
+    session.add(user)
+    session.flush()
+
+    session.add_all(
+        [
+            RefreshToken(
+                jti="expired-jti",
+                user_id=user.id,
+                expires_at=datetime.now(UTC) - timedelta(hours=1),
+            ),
+            RefreshToken(
+                jti="active-jti",
+                user_id=user.id,
+                expires_at=datetime.now(UTC) + timedelta(days=1),
+            ),
+        ]
+    )
+    session.commit()
+    session.close()
+
+    outcome = purge_expired_refresh_tokens.apply().get()
+    assert outcome == {"deleted": 1}
+
+    with engine.connect() as conn:
+        remaining = {row[0] for row in conn.execute(text("SELECT jti FROM refresh_tokens"))}
+    assert remaining == {"active-jti"}

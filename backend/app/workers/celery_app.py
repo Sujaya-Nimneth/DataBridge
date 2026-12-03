@@ -30,14 +30,19 @@ celery_app.conf.update(
     task_time_limit=3900,  # 1 hour 5 min hard limit
     # Retry policy
     task_acks_late=True,
+    task_reject_on_worker_lost=True,
     worker_prefetch_multiplier=1,
     # Track task state
     task_track_started=True,
-    # Periodic maintenance: fail jobs whose worker died or dispatch failed
+    # Periodic maintenance: fail orphaned jobs & purge expired refresh tokens
     beat_schedule={
         "reap-stale-transfers": {
             "task": "workers.reap_stale_transfers",
             "schedule": 900.0,  # every 15 minutes
+        },
+        "purge-expired-refresh-tokens": {
+            "task": "workers.purge_expired_refresh_tokens",
+            "schedule": 86400.0,  # daily
         },
     },
 )
