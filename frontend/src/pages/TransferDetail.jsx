@@ -88,11 +88,13 @@ function TransferDetail() {
   );
 
   useEffect(() => {
-    load();
+    const controller = new AbortController();
+    load(controller.signal).catch(() => {});
+    return () => controller.abort();
   }, [load]);
 
   const isLive = job?.status === 'running' || job?.status === 'pending';
-  const { error: pollError } = usePolling(load, 3000, Boolean(isLive));
+  const { error: pollError } = usePolling(load, 3000, Boolean(isLive), false);
 
   useEffect(() => {
     if (pollError) setStale(true);
@@ -145,7 +147,9 @@ function TransferDetail() {
         </div>
         <EmptyState
           title="Transfer not found"
-          action={<Button label="Retry" variant="secondary" onClick={() => load()} />}
+          action={
+            <Button label="Retry" variant="secondary" onClick={() => load().catch(() => {})} />
+          }
         >
           {loadError || 'This transfer may have been removed.'}
         </EmptyState>

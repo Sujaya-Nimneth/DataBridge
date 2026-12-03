@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -195,16 +195,16 @@ class AuthService:
         )
 
     async def _revoke_all(self, user_id: UUID) -> None:
-        """Revoke all outstanding refresh tokens for a user."""
-        result = await self.db.execute(
-            select(RefreshToken).where(
+        """Revoke all outstanding refresh tokens for a user in one query."""
+        await self.db.execute(
+            update(RefreshToken)
+            .where(
                 RefreshToken.user_id == user_id,
                 RefreshToken.revoked_at.is_(None),
             )
+            .values(revoked_at=datetime.now(UTC))
+            .execution_options(synchronize_session=False)
         )
-        now = datetime.now(UTC)
-        for record in result.scalars():
-            record.revoked_at = now
         await self.db.flush()
 
     async def _purge_expired(self) -> None:

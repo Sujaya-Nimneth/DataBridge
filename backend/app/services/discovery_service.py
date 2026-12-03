@@ -110,12 +110,32 @@ class DiscoveryService:
     def _get_schemas_sync(self, conn: DatabaseConnection) -> list[SchemaInfo]:
         engine = self.conn_service.get_sync_engine(conn)
         inspector = inspect(engine)
-        schemas = []
-        for name in inspector.get_schema_names():
-            if name in SYSTEM_SCHEMAS:
-                continue
-            table_count = len(inspector.get_table_names(schema=name))
-            schemas.append(SchemaInfo(name=name, table_count=table_count))
+        schema_names = [name for name in inspector.get_schema_names() if name not in SYSTEM_SCHEMAS]
+        if not schema_names:
+            return []
+
+        if engine.dialect.name in ("postgresql", "mysql"):
+            with engine.connect() as connection:
+                with connection.begin():
+                    configure_readonly_session(connection, settings.REMOTE_QUERY_TIMEOUT_MS)
+                    rows = connection.execute(
+                        text(
+                            "SELECT table_schema, COUNT(*) "
+                            "FROM information_schema.tables "
+                            "WHERE table_type = 'BASE TABLE' "
+                            "GROUP BY table_schema"
+                        )
+                    ).all()
+            counts = {str(row[0]): int(row[1]) for row in rows}
+            return sorted(
+                (SchemaInfo(name=name, table_count=counts.get(name, 0)) for name in schema_names),
+                key=lambda s: s.name,
+            )
+
+        schemas = [
+            SchemaInfo(name=name, table_count=len(inspector.get_table_names(schema=name)))
+            for name in schema_names
+        ]
         return sorted(schemas, key=lambda s: s.name)
 
     async def get_tables(

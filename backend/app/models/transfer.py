@@ -5,7 +5,7 @@ Transfer job and transfer log models for tracking data movement operations.
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Index, Integer, String, Text, Uuid
+from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, Index, String, Text, Uuid
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -23,6 +23,8 @@ class TransferJob(Base):
     __table_args__ = (
         Index("ix_transfer_jobs_user_created", "user_id", "created_at"),
         Index("ix_transfer_jobs_user_status", "user_id", "status"),
+        Index("ix_transfer_jobs_source_connection_id", "source_connection_id"),
+        Index("ix_transfer_jobs_target_connection_id", "target_connection_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -63,8 +65,8 @@ class TransferJob(Base):
         enum_column(TransferStatus, "transfer_status"),
         default=TransferStatus.PENDING,
     )
-    total_rows: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    transferred_rows: Mapped[int] = mapped_column(Integer, default=0)
+    total_rows: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    transferred_rows: Mapped[int] = mapped_column(BigInteger, default=0)
 
     # Timing
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -111,6 +113,7 @@ class TransferLog(Base):
     """
 
     __tablename__ = "transfer_logs"
+    __table_args__ = (Index("ix_transfer_logs_job_timestamp", "transfer_job_id", "timestamp"),)
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     transfer_job_id: Mapped[uuid.UUID] = mapped_column(

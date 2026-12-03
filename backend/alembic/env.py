@@ -13,7 +13,13 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from app.database import Base
-from app.models import User, DatabaseConnection, TransferJob, TransferLog
+from app.models import (  # noqa: F401
+    DatabaseConnection,
+    RefreshToken,
+    TransferJob,
+    TransferLog,
+    User,
+)
 
 config = context.config
 

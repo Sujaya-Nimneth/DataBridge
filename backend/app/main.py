@@ -19,10 +19,25 @@ from app.database import close_db, engine, init_db
 from app.middleware.error_handler import register_error_handlers
 from app.middleware.request_context import RequestContextMiddleware, configure_logging
 from app.rate_limit import limiter
+from app.services.engine_cache import engine_cache
 
 # Configure logging: readable text in debug, structured JSON in production.
 configure_logging(settings.DEBUG)
 logger = logging.getLogger(__name__)
+
+_health_redis = None
+_health_redis_factory = None
+
+
+async def _close_health_redis() -> None:
+    global _health_redis, _health_redis_factory
+    if _health_redis is not None:
+        try:
+            await _health_redis.aclose()
+        except Exception:
+            pass
+        _health_redis = None
+        _health_redis_factory = None
 
 
 @asynccontextmanager
@@ -33,6 +48,8 @@ async def lifespan(app: FastAPI):
         await init_db()
         logger.info("Database tables initialized")
     yield
+    engine_cache.clear()
+    await _close_health_redis()
     await close_db()
     logger.info("Application shutdown complete")
 
@@ -148,17 +165,20 @@ async def health_check():
         checks["database"] = "down"
 
     try:
+        global _health_redis, _health_redis_factory
         import redis.asyncio as aioredis
 
-        client = aioredis.from_url(settings.REDIS_URL, socket_timeout=3)
-        try:
-            async with asyncio.timeout(3):
-                await client.ping()
-            checks["redis"] = "up"
-        finally:
-            await client.aclose()
+        factory = aioredis.from_url
+        if _health_redis is None or _health_redis_factory is not factory:
+            await _close_health_redis()
+            _health_redis = factory(settings.REDIS_URL, socket_timeout=3)
+            _health_redis_factory = factory
+        async with asyncio.timeout(3):
+            await _health_redis.ping()
+        checks["redis"] = "up"
     except Exception as exc:
         logger.warning("Health check: redis unreachable: %s", exc)
+        await _close_health_redis()
         checks["redis"] = "down"
 
     healthy = all(value == "up" for value in checks.values())

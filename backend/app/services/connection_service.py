@@ -41,17 +41,16 @@ class ConnectionService:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    def build_url(self, conn: DatabaseConnection, sync: bool = True) -> URL:
+    def build_url(self, conn: DatabaseConnection) -> URL:
         """
-        Build a database URL from decrypted credentials.
+        Build a sync database URL from decrypted credentials.
 
         Uses ``URL.create`` so passwords containing ``@ : / #`` are escaped
         correctly instead of silently corrupting the connection string.
         """
-        if conn.db_type == DatabaseType.POSTGRESQL:
-            driver = "postgresql+psycopg2" if sync else "postgresql+asyncpg"
-        else:
-            driver = "mysql+pymysql" if sync else "mysql+aiomysql"
+        driver = (
+            "postgresql+psycopg2" if conn.db_type == DatabaseType.POSTGRESQL else "mysql+pymysql"
+        )
 
         return URL.create(
             drivername=driver,
@@ -222,7 +221,7 @@ class ConnectionService:
         try:
             host = decrypt_value(conn.host)
             await to_thread.run_sync(validate_remote_host, host, conn.port)
-            url = self.build_url(conn, sync=True)
+            url = self.build_url(conn)
             connect_args = self.connect_args(conn)
             latency = await to_thread.run_sync(self._probe_connection_sync, url, connect_args)
 
@@ -294,19 +293,18 @@ class ConnectionService:
         key = str(conn.id)
         fingerprint = self._fingerprint(conn)
 
-        cached = engine_cache.get(key, fingerprint)
-        if cached is not None:
-            return cached
-
-        engine = create_engine(
-            self.build_url(conn, sync=True),
-            connect_args=self.connect_args(conn),
-            pool_size=2,
-            max_overflow=2,
-            pool_pre_ping=True,
-            pool_recycle=1800,
+        return engine_cache.get_or_create(
+            key,
+            fingerprint,
+            lambda: create_engine(
+                self.build_url(conn),
+                connect_args=self.connect_args(conn),
+                pool_size=2,
+                max_overflow=2,
+                pool_pre_ping=True,
+                pool_recycle=1800,
+            ),
         )
-        return engine_cache.put(key, fingerprint, engine)
 
     @staticmethod
     def invalidate_engine(connection_id: UUID) -> None:

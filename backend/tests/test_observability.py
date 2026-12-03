@@ -74,6 +74,18 @@ async def test_responses_carry_request_ids(client):
     response = await client.get("/", headers={"X-Request-ID": "trace-123"})
     assert response.headers["X-Request-ID"] == "trace-123"
 
+    # malformed / oversized caller-supplied IDs are replaced safely
+    bad_id = "bad id with spaces " + ("x" * 70)
+    sanitized = await client.get("/", headers={"X-Request-ID": bad_id})
+    assert sanitized.headers["X-Request-ID"] != bad_id
+    assert len(sanitized.headers["X-Request-ID"]) == 12
+
+
+async def test_http_exception_forwards_www_authenticate_header(client):
+    response = await client.get("/api/auth/me", headers={"Authorization": "Bearer invalid.jwt"})
+    assert response.status_code == 401
+    assert response.headers.get("WWW-Authenticate") == "Bearer"
+
 
 async def test_health_is_unauthenticated(client):
     """/health must be reachable without a token for load balancers."""

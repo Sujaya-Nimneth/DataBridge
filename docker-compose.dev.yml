@@ -12,7 +12,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U databridge"]
+      test: ["CMD-SHELL", "pg_isready -U databridge -d databridge"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -42,13 +42,14 @@ services:
       - "8000:8000"
     volumes:
       - ./backend:/app
+      - pip_cache:/root/.cache/pip
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
     command: >
-      sh -c "pip install --no-cache-dir -q -r requirements.txt &&
+      sh -c "pip install -q -r requirements.txt &&
              alembic upgrade head &&
              uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
 
@@ -63,17 +64,39 @@ services:
       ENCRYPTION_KEY: RGF0YUJyaWRnZS1leGFtcGxlLWtleS1kb250LXVzZSE=
     volumes:
       - ./backend:/app
+      - pip_cache:/root/.cache/pip
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
     command: >
-      sh -c "pip install --no-cache-dir -q -r requirements.txt &&
+      sh -c "pip install -q -r requirements.txt &&
              celery -A app.workers.celery_app worker --loglevel=info --concurrency=2"
 
+  beat:
+    image: python:3.11-slim
+    working_dir: /app
+    environment:
+      DATABASE_URL: postgresql+asyncpg://databridge:databridge@db:5432/databridge
+      DATABASE_SYNC_URL: postgresql+psycopg2://databridge:databridge@db:5432/databridge
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: dev-secret-key-change-in-production-minimum-32-chars
+      ENCRYPTION_KEY: RGF0YUJyaWRnZS1leGFtcGxlLWtleS1kb250LXVzZSE=
+    volumes:
+      - ./backend:/app
+      - pip_cache:/root/.cache/pip
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: >
+      sh -c "pip install -q -r requirements.txt &&
+             celery -A app.workers.celery_app beat --loglevel=info"
+
   frontend:
-    image: node:20-alpine
+    image: node:22-alpine
     working_dir: /app
     environment:
       BACKEND_URL: http://backend:8000
@@ -88,3 +111,4 @@ services:
 
 volumes:
   postgres_data:
+  pip_cache:
