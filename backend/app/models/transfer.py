@@ -31,20 +31,22 @@ class TransferJob(Base):
     )
 
     # Source
-    source_connection_id: Mapped[uuid.UUID] = mapped_column(
+    source_connection_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("database_connections.id", ondelete="CASCADE"),
-        nullable=False,
+        ForeignKey("database_connections.id", ondelete="SET NULL"),
+        nullable=True,
     )
+    source_connection_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     source_schema: Mapped[str | None] = mapped_column(String(255), nullable=True)
     source_table: Mapped[str] = mapped_column(String(255), nullable=False)
 
     # Target
-    target_connection_id: Mapped[uuid.UUID] = mapped_column(
+    target_connection_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("database_connections.id", ondelete="CASCADE"),
-        nullable=False,
+        ForeignKey("database_connections.id", ondelete="SET NULL"),
+        nullable=True,
     )
+    target_connection_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     target_schema: Mapped[str | None] = mapped_column(String(255), nullable=True)
     target_table: Mapped[str] = mapped_column(String(255), nullable=False)
 

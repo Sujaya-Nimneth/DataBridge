@@ -123,9 +123,11 @@ async def test_other_users_cannot_read_a_connection(client, auth_headers):
     assert listing.json() == []
 
 
-async def test_deleting_a_connection_with_transfers_is_blocked(
+async def test_deleting_a_connection_with_active_transfer_is_blocked(
     client, auth_headers, session_factory
 ):
+    from app.enums import TransferStatus
+
     created = await _create_connection(client, auth_headers)
     target = await _create_connection(client, auth_headers, name="Target")
 
@@ -135,9 +137,12 @@ async def test_deleting_a_connection_with_transfers_is_blocked(
             TransferJob(
                 user_id=user.id,
                 source_connection_id=UUID(created["id"]),
+                source_connection_name=created["name"],
                 source_table="orders",
                 target_connection_id=UUID(target["id"]),
+                target_connection_name=target["name"],
                 target_table="orders",
+                status=TransferStatus.RUNNING,
             )
         )
         await session.commit()
@@ -145,7 +150,42 @@ async def test_deleting_a_connection_with_transfers_is_blocked(
     response = await client.delete(f"/api/connections/{created['id']}", headers=auth_headers)
 
     assert response.status_code == 409
-    assert "transfer" in response.json()["message"].lower()
+    assert "active" in response.json()["message"].lower()
+
+
+async def test_deleting_a_connection_with_completed_transfer_preserves_history(
+    client, auth_headers, session_factory
+):
+    from app.enums import TransferStatus
+
+    created = await _create_connection(client, auth_headers, name="Legacy PG")
+    target = await _create_connection(client, auth_headers, name="Target PG")
+
+    async with session_factory() as session:
+        user = (await session.execute(select(User))).scalars().first()
+        job = TransferJob(
+            user_id=user.id,
+            source_connection_id=UUID(created["id"]),
+            source_connection_name="Legacy PG",
+            source_table="orders",
+            target_connection_id=UUID(target["id"]),
+            target_connection_name="Target PG",
+            target_table="orders",
+            status=TransferStatus.COMPLETED,
+        )
+        session.add(job)
+        await session.commit()
+        job_id = str(job.id)
+
+    response = await client.delete(f"/api/connections/{created['id']}", headers=auth_headers)
+    assert response.status_code == 200
+
+    transfer_res = await client.get(f"/api/transfers/{job_id}", headers=auth_headers)
+    assert transfer_res.status_code == 200
+    body = transfer_res.json()
+    assert body["source_connection_id"] is None
+    assert body["source_connection_name"] == "Legacy PG"
+    assert body["target_connection_name"] == "Target PG"
 
 
 async def test_deleting_an_unused_connection_succeeds(client, auth_headers):

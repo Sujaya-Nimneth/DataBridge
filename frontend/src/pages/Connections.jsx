@@ -530,8 +530,8 @@ function Connections() {
             Delete <span className="font-semibold">{confirmDelete.name}</span> permanently?
           </p>
           <p className="text-sm text-muted">
-            Stored credentials are removed. Connections referenced by transfer history are protected
-            and cannot be deleted.
+            Stored credentials are removed. Past transfer history is preserved, while connections
+            with active transfers cannot be deleted.
           </p>
         </Modal>
       )}

@@ -133,6 +133,7 @@ export const transfersAPI = {
   get: (id, signal) => client.get(`/transfers/${id}`, { signal }),
   getLogs: (id, signal) => client.get(`/transfers/${id}/logs`, { signal }),
   cancel: (id) => client.post(`/transfers/${id}/cancel`),
+  delete: (id) => client.delete(`/transfers/${id}`),
 };
 
 // Monitoring API

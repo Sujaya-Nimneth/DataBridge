@@ -58,12 +58,12 @@ class TransferResponse(BaseModel):
     id: UUID
     user_id: UUID
 
-    source_connection_id: UUID
+    source_connection_id: UUID | None = None
     source_connection_name: str | None = None
     source_schema: str | None = None
     source_table: str
 
-    target_connection_id: UUID
+    target_connection_id: UUID | None = None
     target_connection_name: str | None = None
     target_schema: str | None = None
     target_table: str

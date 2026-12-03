@@ -190,6 +190,22 @@ async def test_cancelling_a_completed_transfer_is_rejected(client, auth_headers,
     assert response.status_code == 400
 
 
+async def test_delete_transfer_allows_terminal_and_blocks_active(
+    client, auth_headers, session_factory
+):
+    completed_id = await _seed_transfer(session_factory, status=TransferStatus.COMPLETED)
+    running_id = await _seed_transfer(session_factory, status=TransferStatus.RUNNING)
+
+    res_running = await client.delete(f"/api/transfers/{running_id}", headers=auth_headers)
+    assert res_running.status_code == 409
+
+    res_completed = await client.delete(f"/api/transfers/{completed_id}", headers=auth_headers)
+    assert res_completed.status_code == 200
+    assert (
+        await client.get(f"/api/transfers/{completed_id}", headers=auth_headers)
+    ).status_code == 404
+
+
 async def test_invalid_transfer_filter_is_rejected(client, auth_headers):
     response = await client.post(
         "/api/transfers",

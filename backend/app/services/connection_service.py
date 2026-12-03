@@ -10,12 +10,12 @@ from uuid import UUID
 
 from anyio import to_thread
 from fastapi import HTTPException, status
-from sqlalchemy import create_engine, func, or_, select, text
+from sqlalchemy import create_engine, func, or_, select, text, update
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.pool import NullPool
 
-from app.enums import ConnectionStatus, DatabaseType
+from app.enums import ConnectionStatus, DatabaseType, TransferStatus
 from app.models.connection import DatabaseConnection
 from app.models.transfer import TransferJob
 from app.network_safety import UnsafeHostError, validate_remote_host
@@ -157,8 +157,9 @@ class ConnectionService:
         """
         Delete a connection.
 
-        Refuses the delete when transfer jobs reference the connection so that
-        history is not silently destroyed by the database-level cascade.
+        Refuses the delete when active (pending/running) transfer jobs reference
+        the connection. Completed/failed/cancelled transfer history is preserved
+        via snapshotted connection names and SET NULL foreign keys.
         """
         conn = await self._get_connection_or_404(connection_id, user_id)
 
@@ -167,17 +168,35 @@ class ConnectionService:
                 or_(
                     TransferJob.source_connection_id == connection_id,
                     TransferJob.target_connection_id == connection_id,
-                )
+                ),
+                TransferJob.status.in_([TransferStatus.PENDING, TransferStatus.RUNNING]),
             )
         )
         if (referencing.scalar() or 0) > 0:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
-                    "This connection is referenced by existing transfers. "
-                    "Delete those transfers first."
+                    "This connection is referenced by active transfers. "
+                    "Cancel or wait for those transfers to finish first."
                 ),
             )
+
+        await self.db.execute(
+            update(TransferJob)
+            .where(TransferJob.source_connection_id == connection_id)
+            .values(
+                source_connection_id=None,
+                source_connection_name=func.coalesce(TransferJob.source_connection_name, conn.name),
+            )
+        )
+        await self.db.execute(
+            update(TransferJob)
+            .where(TransferJob.target_connection_id == connection_id)
+            .values(
+                target_connection_id=None,
+                target_connection_name=func.coalesce(TransferJob.target_connection_name, conn.name),
+            )
+        )
 
         await self.db.delete(conn)
         await self.db.flush()
