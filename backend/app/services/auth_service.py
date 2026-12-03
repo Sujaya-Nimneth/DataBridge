@@ -92,7 +92,9 @@ class AuthService:
             )
 
         record = (
-            await self.db.execute(select(RefreshToken).where(RefreshToken.jti == jti))
+            await self.db.execute(
+                select(RefreshToken).where(RefreshToken.jti == jti).with_for_update()
+            )
         ).scalar_one_or_none()
 
         if record is None:
