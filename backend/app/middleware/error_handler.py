@@ -23,6 +23,7 @@ def register_error_handlers(app: FastAPI):
         """Handle HTTP exceptions with consistent JSON format."""
         return JSONResponse(
             status_code=exc.status_code,
+            headers=exc.headers,
             content={
                 "error": True,
                 "status_code": exc.status_code,

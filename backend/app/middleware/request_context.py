@@ -9,7 +9,9 @@ log aggregators can index them without regex parsing.
 
 import json
 import logging
+import re
 import sys
+import time
 import uuid
 from contextvars import ContextVar
 
@@ -17,19 +19,42 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
 request_id_var: ContextVar[str] = ContextVar("request_id", default="-")
+_REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_access_logger = logging.getLogger("app.access")
+
+
+def _sanitize_request_id(raw: str | None) -> str:
+    """Accept safe caller-supplied request IDs or generate a fresh one."""
+    if raw and _REQUEST_ID_PATTERN.match(raw):
+        return raw
+    return uuid.uuid4().hex[:12]
 
 
 class RequestContextMiddleware(BaseHTTPMiddleware):
     """Attach a request ID and time every request at INFO level."""
 
     async def dispatch(self, request: Request, call_next):
-        request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+        request_id = _sanitize_request_id(request.headers.get("X-Request-ID"))
         request.state.request_id = request_id
         token = request_id_var.set(request_id)
+        started = time.perf_counter()
+        status_code = 500
         try:
             response = await call_next(request)
+            status_code = response.status_code
         finally:
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            level = logging.DEBUG if request.url.path == "/health" else logging.INFO
+            _access_logger.log(
+                level,
+                "%s %s -> %d (%.1fms)",
+                request.method,
+                request.url.path,
+                status_code,
+                elapsed_ms,
+            )
             request_id_var.reset(token)
+
         response.headers["X-Request-ID"] = request_id
         return response
 
