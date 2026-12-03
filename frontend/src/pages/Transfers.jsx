@@ -12,7 +12,15 @@ import { TabList } from '../components/Tabs';
 import { StatusBadge } from '../components/StatusBadge';
 import { EmptyState } from '../components/States';
 import { formatDuration, formatNumber } from '../utils/format';
-import { Heading } from '@astryxdesign/core/Text';
+import { Heading, Text } from '@astryxdesign/core/Text';
+import { Badge } from '@astryxdesign/core/Badge';
+import { Banner } from '@astryxdesign/core/Banner';
+import { Card } from '@astryxdesign/core/Card';
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
+import { Grid } from '@astryxdesign/core/Grid';
+import { HStack, VStack } from '@astryxdesign/core/Stack';
+import { Table, pixel, proportional } from '@astryxdesign/core/Table';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { Button } from '@astryxdesign/core/Button';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import {
@@ -309,12 +317,12 @@ function Transfers() {
 
   if (loading) {
     return (
-      <div className="page-container">
-        <div className="loading-overlay" role="status">
-          <div className="spinner spinner-lg" aria-hidden="true"></div>
-          <span>Loading transfers…</span>
-        </div>
-      </div>
+      <VStack gap={4} padding={4}>
+        <HStack justify="center" padding={8} role="status">
+          <div className="spinner spinner-lg" aria-hidden="true" />
+          <Text color="secondary">Loading transfers…</Text>
+        </HStack>
+      </VStack>
     );
   }
 
@@ -350,170 +358,205 @@ function Transfers() {
     { id: 'cancelled', label: 'Cancelled' },
   ];
 
-  return (
-    <div className="page-container">
-      <div className="page-header">
-        <div>
-          <Heading level={1}>Data transfers</Heading>
-          <p>Move data between configured database connections</p>
-        </div>
-        <div className="page-header-actions">
+  const transferColumns = [
+    {
+      key: 'source',
+      header: 'Source',
+      width: proportional(2, { minWidth: 160 }),
+      renderCell: (tx) => (
+        <VStack gap={0.5}>
+          <Text weight="semibold">{tx.source_connection_name || 'Unknown'}</Text>
+          <Text type="code" size="sm" color="secondary">
+            {tx.source_table}
+          </Text>
+        </VStack>
+      ),
+    },
+    {
+      key: 'arrow',
+      header: '',
+      width: pixel(36),
+      align: 'center',
+      renderCell: () => <HiOutlineArrowRight aria-hidden="true" />,
+    },
+    {
+      key: 'target',
+      header: 'Target',
+      width: proportional(2, { minWidth: 160 }),
+      renderCell: (tx) => (
+        <VStack gap={0.5}>
+          <Text weight="semibold">{tx.target_connection_name || 'Unknown'}</Text>
+          <Text type="code" size="sm" color="secondary">
+            {tx.target_table}
+          </Text>
+        </VStack>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      width: pixel(110),
+      renderCell: (tx) => <StatusBadge status={tx.status} />,
+    },
+    {
+      key: 'progress',
+      header: 'Progress',
+      width: proportional(2, { minWidth: 170 }),
+      renderCell: (tx) =>
+        tx.status === 'running' ? (
+          <VStack gap={1}>
+            <ProgressBar
+              label={`Progress of ${tx.source_table} transfer`}
+              value={tx.transferred_rows ?? 0}
+              max={tx.total_rows ?? 0}
+              isLabelHidden
+              variant="accent"
+            />
+            <Text type="supporting" color="secondary" hasTabularNumbers>
+              {formatRows(tx.transferred_rows)} / {formatRows(tx.total_rows)} rows
+            </Text>
+          </VStack>
+        ) : tx.status === 'completed' ? (
+          <Text type="supporting" hasTabularNumbers>
+            {formatRows(tx.transferred_rows)} rows
+          </Text>
+        ) : (
+          <Text type="supporting" color="secondary">
+            –
+          </Text>
+        ),
+    },
+    {
+      key: 'duration',
+      header: 'Duration',
+      width: pixel(96),
+      renderCell: (tx) => (
+        <Text type="supporting" color="secondary" hasTabularNumbers>
+          {formatDuration(tx.started_at, tx.completed_at)}
+        </Text>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      width: pixel(104),
+      renderCell: (tx) => (
+        <HStack gap={1} align="center">
           <Button
-            id="btn-new-transfer"
-            label="New transfer"
-            variant="primary"
-            icon={<HiOutlinePlus aria-hidden="true" />}
-            onClick={() => {
-              setShowWizard(true);
-              setWizardStep(1);
-            }}
+            label={`View details of ${tx.source_table} transfer`}
+            variant="ghost"
+            size="sm"
+            isIconOnly
+            href={`/transfers/${tx.id}`}
+            tooltip="View details"
+            icon={<HiOutlineEye aria-hidden="true" />}
           />
-        </div>
-      </div>
+          {tx.status === 'running' || tx.status === 'pending' ? (
+            <Button
+              label={`Cancel transfer of ${tx.source_table}`}
+              variant="ghost"
+              size="sm"
+              isIconOnly
+              onClick={() => setConfirmCancel(tx)}
+              tooltip="Cancel"
+              icon={<HiOutlineStop aria-hidden="true" />}
+            />
+          ) : (
+            <Button
+              label={`Delete transfer of ${tx.source_table}`}
+              variant="ghost"
+              size="sm"
+              isIconOnly
+              onClick={() => setConfirmDelete(tx)}
+              tooltip="Delete"
+              icon={<HiOutlineTrash aria-hidden="true" />}
+            />
+          )}
+        </HStack>
+      ),
+    },
+  ];
+
+  return (
+    <VStack gap={4} padding={4}>
+      <HStack justify="between" align="start" wrap="wrap" gap={3}>
+        <VStack gap={1}>
+          <Heading level={1}>Data transfers</Heading>
+          <Text color="secondary">Move data between configured database connections</Text>
+        </VStack>
+        <Button
+          id="btn-new-transfer"
+          label="New transfer"
+          variant="primary"
+          icon={<HiOutlinePlus aria-hidden="true" />}
+          onClick={() => {
+            setShowWizard(true);
+            setWizardStep(1);
+          }}
+        />
+      </HStack>
 
       {/* Transfer History */}
-      <section className="card" aria-label="Transfer history">
-        <div className="card-header">
-          <h2 className="card-title">Transfer history</h2>
-          <span className="card-subtitle">{transfers.length} in this view</span>
-        </div>
+      <section aria-label="Transfer history">
+        <Card>
+          <VStack gap={3}>
+            <HStack justify="between" align="baseline" gap={2}>
+              <Heading level={2}>Transfer history</Heading>
+              <Text type="supporting" color="secondary">
+                {transfers.length} in this view
+              </Text>
+            </HStack>
 
-        <TabList
-          tabs={statusTabs}
-          activeId={statusFilter}
-          onChange={setStatusFilter}
-          label="Filter transfers by status"
-          idPrefix="transfer-status"
-        />
+            <TabList
+              tabs={statusTabs}
+              activeId={statusFilter}
+              onChange={setStatusFilter}
+              label="Filter transfers by status"
+              idPrefix="transfer-status"
+            />
 
-        {transfers.length === 0 ? (
-          <EmptyState
-            icon={HiOutlineSwitchHorizontal}
-            title={statusFilter === 'all' ? 'No transfers yet' : `No ${statusFilter} transfers`}
-            action={
-              statusFilter !== 'all' ? (
-                <Button
-                  label="Show all"
-                  variant="secondary"
-                  onClick={() => setStatusFilter('all')}
+            {transfers.length === 0 ? (
+              <EmptyState
+                icon={HiOutlineSwitchHorizontal}
+                title={statusFilter === 'all' ? 'No transfers yet' : `No ${statusFilter} transfers`}
+                action={
+                  statusFilter !== 'all' ? (
+                    <Button
+                      label="Show all"
+                      variant="secondary"
+                      onClick={() => setStatusFilter('all')}
+                    />
+                  ) : undefined
+                }
+              >
+                {statusFilter === 'all'
+                  ? 'Create your first data transfer to move data between databases.'
+                  : 'Try another status, or clear the filter.'}
+              </EmptyState>
+            ) : (
+              <VStack gap={3}>
+                <Table
+                  data={transfers}
+                  columns={transferColumns}
+                  idKey="id"
+                  density="compact"
+                  dividers="rows"
+                  hasHover
                 />
-              ) : undefined
-            }
-          >
-            {statusFilter === 'all'
-              ? 'Create your first data transfer to move data between databases.'
-              : 'Try another status, or clear the filter.'}
-          </EmptyState>
-        ) : (
-          <div className="data-table-wrapper">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Source</th>
-                  <th></th>
-                  <th>Target</th>
-                  <th>Status</th>
-                  <th>Progress</th>
-                  <th>Duration</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {transfers.map((tx) => {
-                  return (
-                    <tr key={tx.id}>
-                      <td>
-                        <div className="transfer-endpoint-name">
-                          {tx.source_connection_name || 'Unknown'}
-                        </div>
-                        <div className="text-xs text-muted font-mono">{tx.source_table}</div>
-                      </td>
-                      <td>
-                        <HiOutlineArrowRight className="transfer-arrow" aria-hidden="true" />
-                      </td>
-                      <td>
-                        <div className="transfer-endpoint-name">
-                          {tx.target_connection_name || 'Unknown'}
-                        </div>
-                        <div className="text-xs text-muted font-mono">{tx.target_table}</div>
-                      </td>
-                      <td>
-                        <StatusBadge status={tx.status} />
-                      </td>
-                      <td className="transfer-progress-cell">
-                        {tx.status === 'running' ? (
-                          <div>
-                            <ProgressBar
-                              label={`Progress of ${tx.source_table} transfer`}
-                              value={tx.transferred_rows ?? 0}
-                              max={tx.total_rows ?? 0}
-                              isLabelHidden
-                              variant="accent"
-                            />
-                            <div className="text-xs text-muted">
-                              {formatRows(tx.transferred_rows)} / {formatRows(tx.total_rows)} rows
-                            </div>
-                          </div>
-                        ) : tx.status === 'completed' ? (
-                          <span className="text-sm">{formatRows(tx.transferred_rows)} rows</span>
-                        ) : (
-                          <span className="text-muted text-sm">–</span>
-                        )}
-                      </td>
-                      <td className="text-sm text-muted">
-                        {formatDuration(tx.started_at, tx.completed_at)}
-                      </td>
-                      <td>
-                        <div className="flex gap-2">
-                          <Button
-                            label={`View details of ${tx.source_table} transfer`}
-                            variant="ghost"
-                            size="sm"
-                            isIconOnly
-                            href={`/transfers/${tx.id}`}
-                            tooltip="View details"
-                            icon={<HiOutlineEye aria-hidden="true" />}
-                          />
-                          {tx.status === 'running' || tx.status === 'pending' ? (
-                            <Button
-                              label={`Cancel transfer of ${tx.source_table}`}
-                              variant="ghost"
-                              size="sm"
-                              isIconOnly
-                              onClick={() => setConfirmCancel(tx)}
-                              tooltip="Cancel"
-                              icon={<HiOutlineStop aria-hidden="true" />}
-                            />
-                          ) : (
-                            <Button
-                              label={`Delete transfer of ${tx.source_table}`}
-                              variant="ghost"
-                              size="sm"
-                              isIconOnly
-                              onClick={() => setConfirmDelete(tx)}
-                              tooltip="Delete"
-                              icon={<HiOutlineTrash aria-hidden="true" />}
-                            />
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            {hasMore && (
-              <div className="mt-4" style={{ display: 'flex', justifyContent: 'center' }}>
-                <Button
-                  label={loadingMore ? 'Loading…' : 'Load more'}
-                  variant="secondary"
-                  isLoading={loadingMore}
-                  onClick={() => loadData({ offset: transfers.length, append: true })}
-                />
-              </div>
+                {hasMore && (
+                  <HStack justify="center">
+                    <Button
+                      label={loadingMore ? 'Loading…' : 'Load more'}
+                      variant="secondary"
+                      isLoading={loadingMore}
+                      onClick={() => loadData({ offset: transfers.length, append: true })}
+                    />
+                  </HStack>
+                )}
+              </VStack>
             )}
-          </div>
-        )}
+          </VStack>
+        </Card>
       </section>
 
       {/* Transfer Wizard Modal */}
@@ -591,352 +634,369 @@ function Transfers() {
             </>
           }
         >
-          {/* Wizard Steps Indicator */}
-          {wizardErrors.length > 0 && (
-            <div className="alert alert-danger" role="alert">
-              <ul className="wizard-error-list">
-                {wizardErrors.map((error) => (
-                  <li key={error}>{error}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <div className="wizard-steps wizard-steps-spaced">
-            {['Source', 'Target', 'Options', 'Review'].map((label, i) => {
-              const stepNum = i + 1;
-              const isActive = wizardStep === stepNum;
-              const isCompleted = wizardStep > stepNum;
-              return (
-                <div key={label} className="wizard-step-group">
-                  <div
-                    className={`wizard-step ${isActive ? 'active' : ''} ${isCompleted ? 'completed' : ''}`}
+          <VStack gap={4}>
+            {wizardErrors.length > 0 && (
+              <Banner
+                status="error"
+                role="alert"
+                title={
+                  wizardErrors.length === 1
+                    ? wizardErrors[0]
+                    : 'Please resolve the following issues:'
+                }
+                collapsible={false}
+                container="card"
+              >
+                {wizardErrors.length > 1 && (
+                  <ul className="wizard-error-list">
+                    {wizardErrors.map((error) => (
+                      <li key={error}>{error}</li>
+                    ))}
+                  </ul>
+                )}
+              </Banner>
+            )}
+
+            <HStack gap={2} align="center" wrap="wrap">
+              {['Source', 'Target', 'Options', 'Review'].map((label, i) => {
+                const stepNum = i + 1;
+                const isActive = wizardStep === stepNum;
+                const isCompleted = wizardStep > stepNum;
+                return (
+                  <HStack key={label} gap={2} align="center">
+                    <Badge
+                      variant={isActive ? 'accent' : isCompleted ? 'success' : 'neutral'}
+                      label={`${stepNum}. ${label}`}
+                    />
+                    {i < 3 && (
+                      <Text color="secondary" aria-hidden="true">
+                        /
+                      </Text>
+                    )}
+                  </HStack>
+                );
+              })}
+            </HStack>
+
+            {/* Step 1: Source */}
+            {wizardStep === 1 && (
+              <VStack gap={3}>
+                <VStack gap={1}>
+                  <Text as="label" type="label" htmlFor="wizard-source-connection">
+                    Source Connection
+                  </Text>
+                  <select
+                    id="wizard-source-connection"
+                    className="app-select"
+                    value={wizardForm.source_connection_id}
+                    onChange={(e) => {
+                      const connId = e.target.value;
+                      setWizardForm((prev) => ({
+                        ...prev,
+                        source_connection_id: connId,
+                        source_schema: '',
+                        source_table: '',
+                      }));
+                      setSourceTables([]);
+                      if (connId) {
+                        loadSchemas(connId, setSourceSchemas);
+                        loadTables(connId, '', setSourceTables);
+                      } else {
+                        setSourceSchemas([]);
+                      }
+                    }}
                   >
-                    <span className="wizard-step-label">{label}</span>
-                  </div>
-                  {i < 3 && (
-                    <div className={`wizard-connector ${isCompleted ? 'completed' : ''}`}></div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Step 1: Source */}
-          {wizardStep === 1 && (
-            <div>
-              <div className="form-group">
-                <label className="form-label" htmlFor="wizard-source-connection">
-                  Source Connection
-                </label>
-                <select
-                  id="wizard-source-connection"
-                  className="form-input form-select"
-                  value={wizardForm.source_connection_id}
-                  onChange={(e) => {
-                    const connId = e.target.value;
-                    setWizardForm((prev) => ({
-                      ...prev,
-                      source_connection_id: connId,
-                      source_schema: '',
-                      source_table: '',
-                    }));
-                    setSourceTables([]);
-                    if (connId) {
-                      loadSchemas(connId, setSourceSchemas);
-                      loadTables(connId, '', setSourceTables);
-                    } else {
-                      setSourceSchemas([]);
+                    <option value="">Select a connection</option>
+                    {connections
+                      .filter((c) => c.is_active)
+                      .map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({c.db_type})
+                        </option>
+                      ))}
+                  </select>
+                </VStack>
+                <VStack gap={1}>
+                  <Text as="label" type="label" htmlFor="wizard-source-schema">
+                    Source Schema
+                  </Text>
+                  <select
+                    id="wizard-source-schema"
+                    className="app-select"
+                    value={wizardForm.source_schema}
+                    disabled={!wizardForm.source_connection_id}
+                    onChange={(e) => {
+                      const schema = e.target.value;
+                      setWizardForm((prev) => ({
+                        ...prev,
+                        source_schema: schema,
+                        source_table: '',
+                      }));
+                      loadTables(wizardForm.source_connection_id, schema, setSourceTables);
+                    }}
+                  >
+                    <option value="">Default schema</option>
+                    {sourceSchemas.map((schema) => (
+                      <option key={schema.name} value={schema.name}>
+                        {schema.name} ({schema.table_count})
+                      </option>
+                    ))}
+                  </select>
+                </VStack>
+                <VStack gap={1}>
+                  <Text as="label" type="label" htmlFor="wizard-source-table">
+                    Source Table
+                  </Text>
+                  <select
+                    id="wizard-source-table"
+                    className="app-select"
+                    value={wizardForm.source_table}
+                    disabled={tablesLoading || sourceTables.length === 0}
+                    onChange={(e) =>
+                      setWizardForm((prev) => ({ ...prev, source_table: e.target.value }))
                     }
-                  }}
-                >
-                  <option value="">Select a connection</option>
-                  {connections
-                    .filter((c) => c.is_active)
-                    .map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.db_type})
+                  >
+                    <option value="">
+                      {tablesLoading
+                        ? 'Loading tables…'
+                        : sourceTables.length === 0
+                          ? 'Select a schema first'
+                          : 'Select a table'}
+                    </option>
+                    {sourceTables.map((t) => (
+                      <option key={`${t.schema_name}.${t.name}`} value={t.name}>
+                        {t.name}
+                        {t.type === 'view' ? ' (view)' : ''}
                       </option>
                     ))}
-                </select>
-              </div>
-              <div className="form-group">
-                <label className="form-label" htmlFor="wizard-source-schema">
-                  Source Schema
-                </label>
-                <select
-                  id="wizard-source-schema"
-                  className="form-input form-select"
-                  value={wizardForm.source_schema}
-                  disabled={!wizardForm.source_connection_id}
-                  onChange={(e) => {
-                    const schema = e.target.value;
-                    setWizardForm((prev) => ({ ...prev, source_schema: schema, source_table: '' }));
-                    loadTables(wizardForm.source_connection_id, schema, setSourceTables);
-                  }}
-                >
-                  <option value="">Default schema</option>
-                  {sourceSchemas.map((schema) => (
-                    <option key={schema.name} value={schema.name}>
-                      {schema.name} ({schema.table_count})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="form-group">
-                <label className="form-label" htmlFor="wizard-source-table">
-                  Source Table
-                </label>
-                <select
-                  id="wizard-source-table"
-                  className="form-input form-select"
-                  value={wizardForm.source_table}
-                  disabled={tablesLoading || sourceTables.length === 0}
-                  onChange={(e) =>
-                    setWizardForm((prev) => ({ ...prev, source_table: e.target.value }))
-                  }
-                >
-                  <option value="">
-                    {tablesLoading
-                      ? 'Loading tables…'
-                      : sourceTables.length === 0
-                        ? 'Select a schema first'
-                        : 'Select a table'}
-                  </option>
-                  {sourceTables.map((t) => (
-                    <option key={`${t.schema_name}.${t.name}`} value={t.name}>
-                      {t.name}
-                      {t.type === 'view' ? ' (view)' : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          )}
+                  </select>
+                </VStack>
+              </VStack>
+            )}
 
-          {/* Step 2: Target */}
-          {wizardStep === 2 && (
-            <div>
-              <div className="form-group">
-                <label className="form-label" htmlFor="wizard-target-connection">
-                  Target Connection
-                </label>
-                <select
-                  id="wizard-target-connection"
-                  className="form-input form-select"
-                  value={wizardForm.target_connection_id}
-                  onChange={(e) => {
-                    const connId = e.target.value;
-                    setWizardForm((prev) => ({
-                      ...prev,
-                      target_connection_id: connId,
-                      target_schema: '',
-                    }));
-                    loadSchemas(connId, setTargetSchemas);
-                  }}
-                >
-                  <option value="">Select a connection</option>
-                  {connections
-                    .filter((c) => c.is_active)
-                    .map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.db_type})
+            {/* Step 2: Target */}
+            {wizardStep === 2 && (
+              <VStack gap={3}>
+                <VStack gap={1}>
+                  <Text as="label" type="label" htmlFor="wizard-target-connection">
+                    Target Connection
+                  </Text>
+                  <select
+                    id="wizard-target-connection"
+                    className="app-select"
+                    value={wizardForm.target_connection_id}
+                    onChange={(e) => {
+                      const connId = e.target.value;
+                      setWizardForm((prev) => ({
+                        ...prev,
+                        target_connection_id: connId,
+                        target_schema: '',
+                      }));
+                      loadSchemas(connId, setTargetSchemas);
+                    }}
+                  >
+                    <option value="">Select a connection</option>
+                    {connections
+                      .filter((c) => c.is_active)
+                      .map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({c.db_type})
+                        </option>
+                      ))}
+                  </select>
+                </VStack>
+                <VStack gap={1}>
+                  <Text as="label" type="label" htmlFor="wizard-target-schema">
+                    Target Schema
+                  </Text>
+                  <select
+                    id="wizard-target-schema"
+                    className="app-select"
+                    value={wizardForm.target_schema}
+                    disabled={!wizardForm.target_connection_id}
+                    onChange={(e) =>
+                      setWizardForm((prev) => ({ ...prev, target_schema: e.target.value }))
+                    }
+                  >
+                    <option value="">Default schema</option>
+                    {targetSchemas.map((schema) => (
+                      <option key={schema.name} value={schema.name}>
+                        {schema.name}
                       </option>
                     ))}
-                </select>
-              </div>
-              <div className="form-group">
-                <label className="form-label" htmlFor="wizard-target-schema">
-                  Target Schema
-                </label>
-                <select
-                  id="wizard-target-schema"
-                  className="form-input form-select"
-                  value={wizardForm.target_schema}
-                  disabled={!wizardForm.target_connection_id}
-                  onChange={(e) =>
-                    setWizardForm((prev) => ({ ...prev, target_schema: e.target.value }))
-                  }
-                >
-                  <option value="">Default schema</option>
-                  {targetSchemas.map((schema) => (
-                    <option key={schema.name} value={schema.name}>
-                      {schema.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="form-group">
-                <label className="form-label" htmlFor="wizard-target-table">
-                  Target Table Name
-                </label>
-                <input
+                  </select>
+                </VStack>
+                <TextInput
                   id="wizard-target-table"
-                  className="form-input"
+                  label="Target Table Name"
                   value={wizardForm.target_table}
                   placeholder={wizardForm.source_table || 'Enter table name'}
                   autoComplete="off"
-                  spellCheck={false}
-                  aria-describedby="wizard-target-table-hint"
-                  onChange={(e) =>
-                    setWizardForm((prev) => ({ ...prev, target_table: e.target.value }))
-                  }
+                  hasSpellCheck={false}
+                  width="100%"
+                  description="Leave empty to use the same name as source. If the table already exists, its rows are replaced atomically upon completion; otherwise it will be created."
+                  onChange={(val) => setWizardForm((prev) => ({ ...prev, target_table: val }))}
                 />
-                <div id="wizard-target-table-hint" className="form-hint">
-                  Leave empty to use the same name as source. If the table already exists, its rows
-                  are replaced atomically upon completion; otherwise it will be created.
-                </div>
-              </div>
-            </div>
-          )}
+              </VStack>
+            )}
 
-          {/* Step 3: Options */}
-          {wizardStep === 3 && (
-            <div>
-              <div className="form-group">
-                <label className="form-label" htmlFor="wizard-filter">
-                  Filter (optional SQL WHERE clause)
-                </label>
-                <input
+            {/* Step 3: Options */}
+            {wizardStep === 3 && (
+              <VStack gap={3}>
+                <TextInput
                   id="wizard-filter"
-                  className="form-input font-mono"
+                  label="Filter (optional SQL WHERE clause)"
                   value={wizardForm.filter_query}
                   placeholder="status = 'active' AND created_at > '2024-01-01'…"
-                  spellCheck="false"
+                  hasSpellCheck={false}
                   autoComplete="off"
-                  aria-describedby="wizard-filter-hint"
-                  onChange={(e) =>
-                    setWizardForm((prev) => ({ ...prev, filter_query: e.target.value }))
+                  width="100%"
+                  description="Plain column comparisons only. The server validates the clause before it runs."
+                  onChange={(val) => setWizardForm((prev) => ({ ...prev, filter_query: val }))}
+                />
+                <CheckboxInput
+                  label="Auto-create target table if it doesn't exist"
+                  value={wizardForm.create_target_table}
+                  onChange={(checked) =>
+                    setWizardForm((prev) => ({ ...prev, create_target_table: checked }))
                   }
                 />
-                <span className="form-hint" id="wizard-filter-hint">
-                  Plain column comparisons only. The server validates the clause before it runs.
-                </span>
-              </div>
-              <label className="form-checkbox">
-                <input
-                  type="checkbox"
-                  checked={wizardForm.create_target_table}
-                  onChange={(e) =>
-                    setWizardForm((prev) => ({ ...prev, create_target_table: e.target.checked }))
-                  }
-                />
-                <span className="text-sm">Auto-create target table if it doesn&apos;t exist</span>
-              </label>
 
-              <div className="column-mapping-section">
-                <div className="form-label">Columns</div>
-                <div className="text-xs text-muted column-mapping-hint">
-                  Untick columns to skip them; type a new name to rename them in the target table.
-                </div>
-                {columnsLoading ? (
-                  <div className="loading-overlay" role="status">
-                    <div className="spinner" aria-hidden="true"></div>
-                    <span>Loading columns…</span>
-                  </div>
-                ) : sourceColumns.length === 0 ? (
-                  <div className="text-muted text-sm">
-                    Columns unavailable — all source columns will be transferred.
-                  </div>
-                ) : (
-                  <div className="column-mapping-list">
-                    {sourceColumns.map((col) => (
-                      <div key={col.name} className="column-mapping-row">
-                        <label className="form-checkbox column-mapping-name">
-                          <input
-                            type="checkbox"
-                            checked={columnSelection.include[col.name] ?? true}
-                            onChange={(e) =>
+                <VStack gap={2}>
+                  <Text type="label">Columns</Text>
+                  <Text type="supporting" color="secondary">
+                    Untick columns to skip them; type a new name to rename them in the target table.
+                  </Text>
+                  {columnsLoading ? (
+                    <HStack justify="center" padding={4} role="status">
+                      <div className="spinner" aria-hidden="true" />
+                      <Text color="secondary">Loading columns…</Text>
+                    </HStack>
+                  ) : sourceColumns.length === 0 ? (
+                    <Text type="supporting" color="secondary">
+                      Columns unavailable — all source columns will be transferred.
+                    </Text>
+                  ) : (
+                    <VStack gap={2} className="column-mapping-list">
+                      {sourceColumns.map((col) => (
+                        <HStack key={col.name} gap={3} align="center" justify="between">
+                          <HStack gap={2} align="center">
+                            <CheckboxInput
+                              label={col.name}
+                              value={columnSelection.include[col.name] ?? true}
+                              onChange={(checked) =>
+                                setColumnSelection((prev) => ({
+                                  ...prev,
+                                  include: { ...prev.include, [col.name]: checked },
+                                }))
+                              }
+                            />
+                            <Text type="supporting" color="secondary">
+                              {col.type}
+                            </Text>
+                          </HStack>
+                          <TextInput
+                            label={`Target name for ${col.name}`}
+                            isLabelHidden
+                            size="sm"
+                            placeholder="same name"
+                            autoComplete="off"
+                            hasSpellCheck={false}
+                            width={180}
+                            value={columnSelection.rename[col.name] || ''}
+                            isDisabled={!columnSelection.include[col.name]}
+                            onChange={(val) =>
                               setColumnSelection((prev) => ({
                                 ...prev,
-                                include: { ...prev.include, [col.name]: e.target.checked },
+                                rename: { ...prev.rename, [col.name]: val },
                               }))
                             }
                           />
-                          <span className="font-mono text-sm">{col.name}</span>
-                        </label>
-                        <span className="text-muted text-xs column-mapping-type">{col.type}</span>
-                        <input
-                          className="form-input form-input-sm column-mapping-rename"
-                          placeholder="same name"
-                          aria-label={`Target name for ${col.name}`}
-                          autoComplete="off"
-                          spellCheck={false}
-                          value={columnSelection.rename[col.name] || ''}
-                          disabled={!columnSelection.include[col.name]}
-                          onChange={(e) =>
-                            setColumnSelection((prev) => ({
-                              ...prev,
-                              rename: { ...prev.rename, [col.name]: e.target.value },
-                            }))
-                          }
-                        />
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
+                        </HStack>
+                      ))}
+                    </VStack>
+                  )}
+                </VStack>
+              </VStack>
+            )}
 
-          {/* Step 4: Review */}
-          {wizardStep === 4 && (
-            <div>
-              <div className="transfer-summary">
-                <div className="transfer-summary-grid">
-                  <div>
-                    <div className="field-label">Source</div>
-                    <div className="font-semibold">
-                      {connections.find((c) => c.id === wizardForm.source_connection_id)?.name ||
-                        '–'}
-                    </div>
-                    <div className="font-mono text-sm text-muted">{wizardForm.source_table}</div>
-                  </div>
-                  <HiOutlineArrowRight className="transfer-summary-arrow" aria-hidden="true" />
-                  <div>
-                    <div className="field-label">Target</div>
-                    <div className="font-semibold">
-                      {connections.find((c) => c.id === wizardForm.target_connection_id)?.name ||
-                        '–'}
-                    </div>
-                    <div className="font-mono text-sm text-muted">
-                      {wizardForm.target_table || wizardForm.source_table}
-                    </div>
-                  </div>
-                </div>
-                {wizardForm.filter_query && (
-                  <div className="transfer-summary-extra">
-                    <div className="field-label">Filter</div>
-                    <div className="font-mono text-sm" style={{ marginTop: '4px' }}>
-                      {wizardForm.filter_query}
-                    </div>
-                  </div>
-                )}
-                <div className="transfer-summary-extra text-sm text-muted">
-                  Rows are staged first and published atomically. If the target table already
-                  exists, its existing rows will be replaced.
-                </div>
-                {(() => {
-                  const mappings = buildColumnMappings();
-                  if (!mappings) return null;
-                  const renamed = Object.entries(mappings).filter(([from, to]) => from !== to);
-                  const skipped = sourceColumns.length - Object.keys(mappings).length;
-                  return (
-                    <div className="transfer-summary-extra">
-                      <div className="field-label">Columns</div>
-                      <div className="font-mono text-sm" style={{ marginTop: '4px' }}>
-                        {Object.keys(mappings).length} of {sourceColumns.length} transferred
-                        {renamed.length > 0 &&
-                          ` · renamed: ${renamed
-                            .map(([from, to]) => `${from} → ${to}`)
-                            .join(', ')}`}
-                        {skipped > 0 && ` · skipped: ${skipped}`}
-                      </div>
-                    </div>
-                  );
-                })()}
-              </div>
-            </div>
-          )}
+            {/* Step 4: Review */}
+            {wizardStep === 4 && (
+              <Card variant="muted">
+                <VStack gap={3}>
+                  <Grid columns={{ minWidth: 160, max: 3 }} gap={3} align="center">
+                    <VStack gap={0.5}>
+                      <Text type="label" color="secondary">
+                        Source
+                      </Text>
+                      <Text weight="semibold">
+                        {connections.find((c) => c.id === wizardForm.source_connection_id)?.name ||
+                          '–'}
+                      </Text>
+                      <Text type="code" size="sm" color="secondary">
+                        {wizardForm.source_table}
+                      </Text>
+                    </VStack>
+                    <HStack justify="center">
+                      <HiOutlineArrowRight aria-hidden="true" />
+                    </HStack>
+                    <VStack gap={0.5}>
+                      <Text type="label" color="secondary">
+                        Target
+                      </Text>
+                      <Text weight="semibold">
+                        {connections.find((c) => c.id === wizardForm.target_connection_id)?.name ||
+                          '–'}
+                      </Text>
+                      <Text type="code" size="sm" color="secondary">
+                        {wizardForm.target_table || wizardForm.source_table}
+                      </Text>
+                    </VStack>
+                  </Grid>
+
+                  {wizardForm.filter_query && (
+                    <VStack gap={0.5}>
+                      <Text type="label" color="secondary">
+                        Filter
+                      </Text>
+                      <Text type="code" size="sm">
+                        {wizardForm.filter_query}
+                      </Text>
+                    </VStack>
+                  )}
+
+                  <Banner
+                    status="info"
+                    title="Rows are staged first and published atomically. If the target table already exists, its existing rows will be replaced."
+                    collapsible={false}
+                    container="card"
+                  />
+
+                  {(() => {
+                    const mappings = buildColumnMappings();
+                    if (!mappings) return null;
+                    const renamed = Object.entries(mappings).filter(([from, to]) => from !== to);
+                    const skipped = sourceColumns.length - Object.keys(mappings).length;
+                    return (
+                      <VStack gap={0.5}>
+                        <Text type="label" color="secondary">
+                          Columns
+                        </Text>
+                        <Text type="code" size="sm">
+                          {Object.keys(mappings).length} of {sourceColumns.length} transferred
+                          {renamed.length > 0 &&
+                            ` · renamed: ${renamed
+                              .map(([from, to]) => `${from} → ${to}`)
+                              .join(', ')}`}
+                          {skipped > 0 && ` · skipped: ${skipped}`}
+                        </Text>
+                      </VStack>
+                    );
+                  })()}
+                </VStack>
+              </Card>
+            )}
+          </VStack>
         </Modal>
       )}
 
@@ -962,13 +1022,15 @@ function Transfers() {
             </>
           }
         >
-          <p className="text-sm">
-            Cancel the transfer of <span className="font-mono">{confirmCancel.source_table}</span>{' '}
-            to <span className="font-mono">{confirmCancel.target_table}</span>?
-          </p>
-          <p className="text-sm text-muted">
-            Rows already staged are discarded. The target table is left untouched.
-          </p>
+          <VStack gap={2}>
+            <Text>
+              Cancel the transfer of <Text type="code">{confirmCancel.source_table}</Text> to{' '}
+              <Text type="code">{confirmCancel.target_table}</Text>?
+            </Text>
+            <Text type="supporting" color="secondary">
+              Rows already staged are discarded. The target table is left untouched.
+            </Text>
+          </VStack>
         </Modal>
       )}
 
@@ -989,14 +1051,15 @@ function Transfers() {
             </>
           }
         >
-          <p className="text-sm">
-            Delete transfer record for{' '}
-            <span className="font-mono">{confirmDelete.source_table}</span> to{' '}
-            <span className="font-mono">{confirmDelete.target_table}</span>?
-          </p>
-          <p className="text-sm text-muted">
-            Its execution history and logs will be permanently removed.
-          </p>
+          <VStack gap={2}>
+            <Text>
+              Delete transfer record for <Text type="code">{confirmDelete.source_table}</Text> to{' '}
+              <Text type="code">{confirmDelete.target_table}</Text>?
+            </Text>
+            <Text type="supporting" color="secondary">
+              Its execution history and logs will be permanently removed.
+            </Text>
+          </VStack>
         </Modal>
       )}
 
@@ -1017,10 +1080,12 @@ function Transfers() {
             </>
           }
         >
-          <p className="text-sm text-muted">Your selections will be lost.</p>
+          <Text type="supporting" color="secondary">
+            Your selections will be lost.
+          </Text>
         </Modal>
       )}
-    </div>
+    </VStack>
   );
 }
 
