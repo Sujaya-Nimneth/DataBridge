@@ -89,7 +89,10 @@ describe('Monitoring page', () => {
     expect(screen.getByText('Demo PG')).toBeInTheDocument();
 
     await user.click(screen.getByRole('tab', { name: /activity log/i }));
-    expect(screen.getByText('public.events → analytics.events')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'public.events → analytics.events' })).toHaveAttribute(
+      'href',
+      '/transfers/t1',
+    );
   });
 
   it('exposes the Users admin link when signed in as an admin', async () => {

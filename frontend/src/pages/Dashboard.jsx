@@ -1,8 +1,5 @@
 /**
  * Dashboard — answers "is anything failing right now, and what ran today?".
- *
- * The largest block is the one divided KPI container; the one finding is stated
- * under the title next to the primary job. See design/DESIGN-SYSTEM.md.
  */
 
 import { useState, useEffect } from 'react';
@@ -11,49 +8,41 @@ import { monitoringAPI } from '../api/client';
 import { HiOutlineClipboardList, HiOutlineDatabase } from 'react-icons/hi';
 import { SkeletonBlock, Freshness, EmptyState, InlineError } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
-import { Heading } from '@astryxdesign/core/Text';
+import { Card } from '@astryxdesign/core/Card';
+import { Grid } from '@astryxdesign/core/Grid';
+import { HStack, VStack } from '@astryxdesign/core/Stack';
+import { Heading, Text } from '@astryxdesign/core/Text';
+import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
-
-const statusBadge = (status) =>
-  ({
-    completed: 'badge-success',
-    running: 'badge-primary',
-    failed: 'badge-danger',
-    pending: 'badge-warning',
-    cancelled: 'badge-neutral',
-    success: 'badge-success',
-    unknown: 'badge-neutral',
-  })[status] || 'badge-neutral';
-
-const NUMBER_FMT = new Intl.NumberFormat();
-const DATE_MEDIUM_FMT = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
-
-function formatTime(ts) {
-  if (!ts) return '';
-  const date = new Date(ts);
-  const diff = Date.now() - date;
-  if (diff < 60000) return 'Just now';
-  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
-  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;
-  return DATE_MEDIUM_FMT.format(date);
-}
+import { formatNumber, formatRelativeTime } from '../utils/format';
 
 function Kpi({ label, value, unit, to }) {
-  const inner = (
-    <>
-      <span className="stat-label">{label}</span>
-      <span className="stat-value">
-        {value}
-        {unit && <span className="stat-unit"> {unit}</span>}
-      </span>
-    </>
+  const card = (
+    <Card padding={3}>
+      <VStack gap={1}>
+        <Text type="supporting" color="secondary">
+          {label}
+        </Text>
+        <HStack gap={1} align="baseline">
+          <Text type="display-3" weight="bold" hasTabularNumbers>
+            {value}
+          </Text>
+          {unit && (
+            <Text type="supporting" color="secondary">
+              {unit}
+            </Text>
+          )}
+        </HStack>
+      </VStack>
+    </Card>
   );
+
   return to ? (
-    <Link className="stat-card stat-card-action" to={to}>
-      {inner}
+    <Link className="stat-card-link" to={to}>
+      {card}
     </Link>
   ) : (
-    <div className="stat-card">{inner}</div>
+    card
   );
 }
 
@@ -61,28 +50,28 @@ function Finding({ stats }) {
   if (!stats) return null;
   if (stats.failed_today > 0) {
     return (
-      <p className="page-finding">
-        <span className="finding-mark" aria-hidden="true">
-          !
-        </span>
-        {stats.failed_today} transfer{stats.failed_today === 1 ? '' : 's'} failed today.{' '}
-        <Link to="/transfers">Review the failures</Link>
-      </p>
+      <HStack gap={2} align="center" wrap="wrap">
+        <Badge variant="error" label="Attention" />
+        <Text color="secondary">
+          {stats.failed_today} transfer{stats.failed_today === 1 ? '' : 's'} failed today.{' '}
+          <Link to="/transfers">Review the failures</Link>
+        </Text>
+      </HStack>
     );
   }
   if (stats.running_transfers > 0) {
     return (
-      <p className="page-finding">
+      <Text as="p" color="secondary">
         {stats.running_transfers} transfer{stats.running_transfers === 1 ? '' : 's'} running now.{' '}
         <Link to="/transfers">Watch progress</Link>.
-      </p>
+      </Text>
     );
   }
   return (
-    <p className="page-finding">
+    <Text as="p" color="secondary">
       No failures today. {stats.completed_today} transfer
       {stats.completed_today === 1 ? '' : 's'} completed.
-    </p>
+    </Text>
   );
 }
 
@@ -121,13 +110,13 @@ function Dashboard() {
   }, []);
 
   return (
-    <div className="page-container">
-      <div className="page-header">
-        <div>
+    <VStack gap={4} padding={4}>
+      <HStack justify="between" align="start" wrap="wrap" gap={3}>
+        <VStack gap={1}>
           <Heading level={1}>Dashboard</Heading>
           {!loading && !loadError && <Finding stats={stats} />}
-        </div>
-        <div className="page-header-actions">
+        </VStack>
+        <HStack gap={3} align="center" wrap="wrap">
           <Freshness
             updatedAt={updatedAt}
             onRefresh={() => loadDashboard(true)}
@@ -135,8 +124,8 @@ function Dashboard() {
             stale={Boolean(loadError && stats)}
           />
           <Button label="New transfer" variant="primary" href="/transfers?new=1" />
-        </div>
-      </div>
+        </HStack>
+      </HStack>
 
       {loadError && (
         <InlineError
@@ -146,16 +135,18 @@ function Dashboard() {
       )}
 
       {loading ? (
-        <div className="stats-grid" aria-hidden="true">
+        <Grid columns={{ minWidth: 160, max: 6 }} gap={3} aria-hidden="true">
           {Array.from({ length: 6 }, (_, i) => (
-            <div className="stat-card" key={i}>
-              <SkeletonBlock width="70%" height={12} />
-              <SkeletonBlock width="45%" height={26} />
-            </div>
+            <Card key={i} padding={3}>
+              <VStack gap={2}>
+                <SkeletonBlock width="70%" height={12} />
+                <SkeletonBlock width="45%" height={26} />
+              </VStack>
+            </Card>
           ))}
-        </div>
+        </Grid>
       ) : (
-        <div className="stats-grid">
+        <Grid columns={{ minWidth: 160, max: 6 }} gap={3}>
           <Kpi label="Connections" value={stats?.total_connections ?? '–'} to="/connections" />
           <Kpi label="Reachable" value={stats?.active_connections ?? '–'} />
           <Kpi label="Running" value={stats?.running_transfers ?? '–'} to="/transfers" />
@@ -166,108 +157,139 @@ function Dashboard() {
             value={stats ? `${stats.success_rate}` : '–'}
             unit={stats ? '%' : undefined}
           />
-        </div>
+        </Grid>
       )}
 
-      <div className="grid-2">
-        <section className="card" aria-labelledby="recent-activity-title">
-          <div className="card-header">
-            <div>
-              <h2 className="card-title" id="recent-activity-title">
-                Recent activity
-              </h2>
-              <div className="card-subtitle">Latest 5 transfer operations</div>
-            </div>
-            <Button label="View all" variant="ghost" size="sm" href="/transfers" />
-          </div>
-          {loading ? (
-            <div className="activity-feed" aria-hidden="true">
-              {Array.from({ length: 3 }, (_, i) => (
-                <div className="activity-item" key={i}>
-                  <SkeletonBlock width="100%" height={14} />
-                </div>
-              ))}
-            </div>
-          ) : activity.length === 0 ? (
-            <EmptyState
-              icon={HiOutlineClipboardList}
-              title="No transfers yet"
-              action={<Button label="Add a connection" variant="primary" href="/connections" />}
-            >
-              Create a connection, then move your first table.
-            </EmptyState>
-          ) : (
-            <div className="activity-feed">
-              {activity.map((item) => (
-                <div key={item.id} className="activity-item">
-                  <div className={`activity-dot ${statusBadge(item.status)}`} aria-hidden="true" />
-                  <div className="activity-content">
-                    <div className="activity-description">{item.description}</div>
-                    <div className="activity-meta">
-                      <StatusBadge status={item.status} />
-                      <time className="activity-time" dateTime={item.timestamp}>
-                        {formatTime(item.timestamp)}
-                      </time>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+      <Grid columns={{ minWidth: 320, max: 2 }} gap={4}>
+        <section aria-labelledby="recent-activity-title">
+          <Card>
+            <VStack gap={3}>
+              <HStack justify="between" align="center" gap={2}>
+                <VStack gap={0.5}>
+                  <Heading level={2} id="recent-activity-title">
+                    Recent activity
+                  </Heading>
+                  <Text type="supporting" color="secondary">
+                    Latest 5 transfer operations
+                  </Text>
+                </VStack>
+                <Button label="View all" variant="ghost" size="sm" href="/transfers" />
+              </HStack>
+              {loading ? (
+                <VStack gap={2} aria-hidden="true">
+                  {Array.from({ length: 3 }, (_, i) => (
+                    <SkeletonBlock key={i} width="100%" height={18} />
+                  ))}
+                </VStack>
+              ) : activity.length === 0 ? (
+                <EmptyState
+                  icon={HiOutlineClipboardList}
+                  title="No transfers yet"
+                  action={<Button label="Add a connection" variant="primary" href="/connections" />}
+                >
+                  Create a connection, then move your first table.
+                </EmptyState>
+              ) : (
+                <VStack gap={3}>
+                  {activity.map((item) => (
+                    <HStack key={item.id} justify="between" align="center" gap={3}>
+                      <VStack gap={1}>
+                        <Link className="activity-description" to={`/transfers/${item.id}`}>
+                          {item.description}
+                        </Link>
+                        <HStack gap={2} align="center">
+                          <StatusBadge status={item.status} />
+                          <Text type="supporting" color="secondary">
+                            <time dateTime={item.timestamp}>
+                              {formatRelativeTime(item.timestamp)}
+                            </time>
+                          </Text>
+                        </HStack>
+                      </VStack>
+                    </HStack>
+                  ))}
+                </VStack>
+              )}
+            </VStack>
+          </Card>
         </section>
 
-        <section className="card" aria-labelledby="connection-health-title">
-          <div className="card-header">
-            <div>
-              <h2 className="card-title" id="connection-health-title">
-                Connection health
-              </h2>
-              <div className="card-subtitle">Most recent test per database</div>
-            </div>
-            <Button label="View all" variant="ghost" size="sm" href="/connections" />
-          </div>
-          {loading ? (
-            <div aria-hidden="true">
-              {Array.from({ length: 2 }, (_, i) => (
-                <SkeletonBlock key={i} width="100%" height={42} />
-              ))}
-            </div>
-          ) : connStatuses.length === 0 ? (
-            <EmptyState
-              icon={HiOutlineDatabase}
-              title="No connections yet"
-              action={<Button label="Add a connection" variant="primary" href="/connections" />}
-            >
-              Add a PostgreSQL or MySQL database to get started.
-            </EmptyState>
-          ) : (
-            <ul className="object-list">
-              {connStatuses.map((conn) => (
-                <li className="object-row" key={conn.id}>
-                  <span className="object-kind font-mono" aria-hidden="true">
-                    {conn.db_type === 'postgresql' ? 'PG' : 'MY'}
-                  </span>
-                  <span className="object-name truncate">{conn.name}</span>
-                  <StatusBadge status={conn.status} />
-                </li>
-              ))}
-            </ul>
-          )}
+        <section aria-labelledby="connection-health-title">
+          <Card>
+            <VStack gap={3}>
+              <HStack justify="between" align="center" gap={2}>
+                <VStack gap={0.5}>
+                  <Heading level={2} id="connection-health-title">
+                    Connection health
+                  </Heading>
+                  <Text type="supporting" color="secondary">
+                    Most recent test per database
+                  </Text>
+                </VStack>
+                <Button label="View all" variant="ghost" size="sm" href="/connections" />
+              </HStack>
+              {loading ? (
+                <VStack gap={2} aria-hidden="true">
+                  {Array.from({ length: 2 }, (_, i) => (
+                    <SkeletonBlock key={i} width="100%" height={42} />
+                  ))}
+                </VStack>
+              ) : connStatuses.length === 0 ? (
+                <EmptyState
+                  icon={HiOutlineDatabase}
+                  title="No connections yet"
+                  action={<Button label="Add a connection" variant="primary" href="/connections" />}
+                >
+                  Add a PostgreSQL or MySQL database to get started.
+                </EmptyState>
+              ) : (
+                <VStack as="ul" gap={2} className="object-list">
+                  {connStatuses.map((conn) => (
+                    <HStack
+                      as="li"
+                      key={conn.id}
+                      justify="between"
+                      align="center"
+                      gap={2}
+                      className="object-row"
+                    >
+                      <HStack gap={2} align="center">
+                        <Badge
+                          variant="neutral"
+                          label={conn.db_type === 'postgresql' ? 'PG' : 'MY'}
+                        />
+                        <Text maxLines={1}>{conn.name}</Text>
+                      </HStack>
+                      <StatusBadge status={conn.status} />
+                    </HStack>
+                  ))}
+                </VStack>
+              )}
+            </VStack>
+          </Card>
         </section>
-      </div>
+      </Grid>
 
       {!loading && stats?.total_rows_transferred > 0 && (
-        <section className="card mt-6" aria-label="Total rows transferred">
-          <div className="row-total">
-            <span className="stat-label">Total rows transferred</span>
-            <span className="row-total-value">
-              {NUMBER_FMT.format(stats.total_rows_transferred)}
-            </span>
-            <span className="card-subtitle">Across {stats.total_transfers ?? 0} transfers</span>
-          </div>
+        <section aria-label="Total rows transferred">
+          <Card>
+            <HStack justify="between" align="center" wrap="wrap" gap={3}>
+              <VStack gap={0.5}>
+                <Text type="supporting" color="secondary">
+                  Total rows transferred
+                </Text>
+                <Text type="display-2" weight="bold" hasTabularNumbers>
+                  {formatNumber(stats.total_rows_transferred)}
+                </Text>
+              </VStack>
+              <Text type="supporting" color="secondary">
+                Across {stats.total_transfers ?? 0} transfers
+              </Text>
+            </HStack>
+          </Card>
         </section>
       )}
-    </div>
+    </VStack>
   );
 }
 

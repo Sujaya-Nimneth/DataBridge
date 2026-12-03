@@ -6,9 +6,17 @@ import { useState, useEffect } from 'react';
 import { connectionsAPI } from '../api/client';
 import Modal from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
-import { EmptyState, InlineError } from '../components/States';
+import { EmptyState } from '../components/States';
 import { parseApiError } from '../utils/errors';
-import { Heading } from '@astryxdesign/core/Text';
+import { formatDateTime } from '../utils/format';
+import { Badge } from '@astryxdesign/core/Badge';
+import { Banner } from '@astryxdesign/core/Banner';
+import { Card } from '@astryxdesign/core/Card';
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
+import { Grid } from '@astryxdesign/core/Grid';
+import { HStack, VStack } from '@astryxdesign/core/Stack';
+import { Heading, Text } from '@astryxdesign/core/Text';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { Button } from '@astryxdesign/core/Button';
 import toast from 'react-hot-toast';
 import {
@@ -27,11 +35,6 @@ const FIELD_INPUT_IDS = {
   username: 'input-conn-user',
   password: 'input-conn-pass',
 };
-
-const TESTED_DATE_FMT = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-});
 
 function Connections() {
   const [connections, setConnections] = useState([]);
@@ -188,37 +191,35 @@ function Connections() {
 
   if (loading) {
     return (
-      <div className="page-container">
-        <div className="loading-overlay" role="status">
-          <div className="spinner spinner-lg" aria-hidden="true"></div>
-          <span>Loading connections…</span>
-        </div>
-      </div>
+      <VStack gap={4} padding={4}>
+        <HStack justify="center" padding={8} role="status">
+          <div className="spinner spinner-lg" aria-hidden="true" />
+          <Text color="secondary">Loading connections…</Text>
+        </HStack>
+      </VStack>
     );
   }
 
   return (
-    <div className="page-container">
-      <div className="page-header">
-        <div>
+    <VStack gap={4} padding={4}>
+      <HStack justify="between" align="start" wrap="wrap" gap={3}>
+        <VStack gap={1}>
           <Heading level={1}>Connections</Heading>
-          <p>
+          <Text color="secondary">
             {connections.length} database{connections.length === 1 ? '' : 's'} configured
-          </p>
-        </div>
-        <div className="page-header-actions">
-          <Button
-            id="btn-add-connection"
-            label="Add connection"
-            variant="primary"
-            onClick={openCreate}
-            icon={<HiOutlinePlus aria-hidden="true" />}
-          />
-        </div>
-      </div>
+          </Text>
+        </VStack>
+        <Button
+          id="btn-add-connection"
+          label="Add connection"
+          variant="primary"
+          onClick={openCreate}
+          icon={<HiOutlinePlus aria-hidden="true" />}
+        />
+      </HStack>
 
       {connections.length === 0 ? (
-        <div className="card">
+        <Card>
           <EmptyState
             icon={HiOutlineDatabase}
             title="No connections yet"
@@ -233,73 +234,88 @@ function Connections() {
           >
             Add a PostgreSQL or MySQL database to start exploring and moving data.
           </EmptyState>
-        </div>
+        </Card>
       ) : (
-        <div className="connection-grid">
+        <Grid columns={{ minWidth: 320, max: 3 }} gap={4}>
           {connections.map((conn) => (
-            <div
-              key={conn.id}
-              className={`connection-card ${conn.is_active ? '' : 'connection-card-inactive'}`}
-            >
-              <div className="connection-card-header">
-                <div>
-                  <div className="connection-name">{conn.name}</div>
-                  <div className="connection-host font-mono text-sm">
-                    {conn.host}:{conn.port}/{conn.database_name}
-                  </div>
-                </div>
-                <div className={`connection-type-icon ${conn.db_type}`}>
-                  {conn.db_type === 'postgresql' ? 'PG' : 'MY'}
-                </div>
-              </div>
+            <Card key={conn.id} variant={conn.is_active ? 'default' : 'muted'}>
+              <VStack gap={3}>
+                <HStack justify="between" align="start" gap={2}>
+                  <VStack gap={0.5}>
+                    <Text weight="semibold" size="lg">
+                      {conn.name}
+                    </Text>
+                    <Text type="code" color="secondary" maxLines={1}>
+                      {conn.host}:{conn.port}/{conn.database_name}
+                    </Text>
+                  </VStack>
+                  <Badge
+                    variant={conn.db_type === 'postgresql' ? 'info' : 'accent'}
+                    label={conn.db_type === 'postgresql' ? 'PG' : 'MY'}
+                  />
+                </HStack>
 
-              <div className="connection-status">
-                <StatusBadge status={conn.last_test_status} />
-                {!conn.is_active && <StatusBadge status="inactive" label="inactive" />}
-                {conn.last_tested_at && (
-                  <span className="text-xs text-muted" style={{ marginLeft: 'auto' }}>
-                    Tested {TESTED_DATE_FMT.format(new Date(conn.last_tested_at))}
-                  </span>
+                <HStack justify="between" align="center" wrap="wrap" gap={2}>
+                  <HStack gap={2} align="center">
+                    <StatusBadge status={conn.last_test_status} />
+                    {!conn.is_active && <StatusBadge status="inactive" label="inactive" />}
+                  </HStack>
+                  {conn.last_tested_at && (
+                    <Text type="supporting" color="secondary">
+                      Tested {formatDateTime(conn.last_tested_at)}
+                    </Text>
+                  )}
+                </HStack>
+
+                {conn.last_test_status === 'failed' && conn.last_test_message && (
+                  <Banner
+                    status="error"
+                    title={conn.last_test_message}
+                    collapsible={false}
+                    container="card"
+                  />
                 )}
-              </div>
 
-              <div className="connection-actions">
-                <Button
-                  id={`btn-test-${conn.id}`}
-                  label="Test"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => handleTest(conn.id)}
-                  isLoading={testing === conn.id}
-                  icon={<HiOutlineStatusOnline aria-hidden="true" />}
-                />
-                <Button
-                  label="Edit"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => openEdit(conn)}
-                  icon={<HiOutlinePencil aria-hidden="true" />}
-                />
-                <Button
-                  label={conn.is_active ? 'Deactivate' : 'Activate'}
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => handleToggleActive(conn)}
-                  tooltip={conn.is_active ? 'Deactivate connection' : 'Activate connection'}
-                />
-                <Button
-                  label={`Delete connection ${conn.name}`}
-                  aria-label={`Delete connection ${conn.name}`}
-                  variant="ghost"
-                  size="sm"
-                  isIconOnly
-                  onClick={() => setConfirmDelete(conn)}
-                  icon={<HiOutlineTrash aria-hidden="true" />}
-                />
-              </div>
-            </div>
+                <HStack justify="between" align="center" wrap="wrap" gap={2}>
+                  <HStack gap={2} align="center">
+                    <Button
+                      id={`btn-test-${conn.id}`}
+                      label="Test"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => handleTest(conn.id)}
+                      isLoading={testing === conn.id}
+                      icon={<HiOutlineStatusOnline aria-hidden="true" />}
+                    />
+                    <Button
+                      label="Edit"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => openEdit(conn)}
+                      icon={<HiOutlinePencil aria-hidden="true" />}
+                    />
+                    <Button
+                      label={conn.is_active ? 'Deactivate' : 'Activate'}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleToggleActive(conn)}
+                      tooltip={conn.is_active ? 'Deactivate connection' : 'Activate connection'}
+                    />
+                  </HStack>
+                  <Button
+                    label={`Delete connection ${conn.name}`}
+                    aria-label={`Delete connection ${conn.name}`}
+                    variant="ghost"
+                    size="sm"
+                    isIconOnly
+                    onClick={() => setConfirmDelete(conn)}
+                    icon={<HiOutlineTrash aria-hidden="true" />}
+                  />
+                </HStack>
+              </VStack>
+            </Card>
           ))}
-        </div>
+        </Grid>
       )}
 
       {/* Create/Edit Modal */}
@@ -321,186 +337,145 @@ function Connections() {
           }
         >
           <form id="connection-form" onSubmit={handleSubmit} noValidate>
-            {formErrors._form && <InlineError message={formErrors._form} />}
-            <div className="form-group">
-              <label className="form-label" htmlFor="input-conn-name">
-                Connection name
-              </label>
-              <input
+            <VStack gap={3}>
+              {formErrors._form && (
+                <Banner
+                  status="error"
+                  role="alert"
+                  title={formErrors._form}
+                  collapsible={false}
+                  container="card"
+                />
+              )}
+
+              <TextInput
                 id="input-conn-name"
-                className="form-input"
-                value={form.name}
+                label="Connection name"
                 placeholder="Production database…"
                 autoComplete="off"
-                spellCheck={false}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                aria-invalid={formErrors.name ? 'true' : undefined}
-                aria-describedby={formErrors.name ? 'err-conn-name' : undefined}
-                required
+                hasSpellCheck={false}
+                isRequired
+                width="100%"
+                value={form.name}
+                onChange={(val) => setForm({ ...form, name: val })}
+                status={formErrors.name ? { type: 'error', message: formErrors.name } : undefined}
               />
-              {formErrors.name && (
-                <span className="form-error" id="err-conn-name" role="alert">
-                  {formErrors.name}
-                </span>
-              )}
-            </div>
-            <div className="form-group">
-              <label className="form-label" htmlFor="input-conn-type">
-                Database type
-              </label>
-              <select
-                id="input-conn-type"
-                className="form-input form-select"
-                value={form.db_type}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    db_type: e.target.value,
-                    port: e.target.value === 'postgresql' ? 5432 : 3306,
-                  })
-                }
-                disabled={!!editConn}
-              >
-                <option value="postgresql">PostgreSQL</option>
-                <option value="mysql">MySQL</option>
-              </select>
-            </div>
-            <div className="form-row">
-              <div className="form-group">
-                <label className="form-label" htmlFor="input-conn-host">
-                  Host
-                </label>
-                <input
-                  id="input-conn-host"
-                  className="form-input"
-                  value={form.host}
-                  placeholder="localhost…"
-                  autoComplete="off"
-                  spellCheck={false}
-                  onChange={(e) => setForm({ ...form, host: e.target.value })}
-                  aria-invalid={formErrors.host ? 'true' : undefined}
-                  aria-describedby={formErrors.host ? 'err-conn-host' : undefined}
-                  required
-                />
-                {formErrors.host && (
-                  <span className="form-error" id="err-conn-host" role="alert">
-                    {formErrors.host}
-                  </span>
-                )}
-              </div>
-              <div className="form-group">
-                <label className="form-label" htmlFor="input-port">
-                  Port
-                </label>
-                <input
-                  id="input-port"
-                  className="form-input"
-                  type="number"
-                  inputMode="numeric"
-                  min="1"
-                  max="65535"
-                  value={form.port}
+
+              <VStack gap={1}>
+                <Text as="label" type="label" htmlFor="input-conn-type">
+                  Database type
+                </Text>
+                <select
+                  id="input-conn-type"
+                  className="app-select"
+                  value={form.db_type}
                   onChange={(e) =>
                     setForm({
                       ...form,
-                      port: e.target.value === '' ? '' : Number(e.target.value),
+                      db_type: e.target.value,
+                      port: e.target.value === 'postgresql' ? 5432 : 3306,
                     })
                   }
-                  aria-invalid={formErrors.port ? 'true' : undefined}
-                  aria-describedby={formErrors.port ? 'err-conn-port' : 'hint-conn-port'}
-                  required
+                  disabled={!!editConn}
+                >
+                  <option value="postgresql">PostgreSQL</option>
+                  <option value="mysql">MySQL</option>
+                </select>
+              </VStack>
+
+              <Grid columns={{ minWidth: 160, max: 2 }} gap={3}>
+                <TextInput
+                  id="input-conn-host"
+                  label="Host"
+                  placeholder="localhost…"
+                  autoComplete="off"
+                  hasSpellCheck={false}
+                  isRequired
+                  width="100%"
+                  value={form.host}
+                  onChange={(val) => setForm({ ...form, host: val })}
+                  status={formErrors.host ? { type: 'error', message: formErrors.host } : undefined}
                 />
-                {formErrors.port ? (
-                  <span className="form-error" id="err-conn-port" role="alert">
-                    {formErrors.port}
-                  </span>
-                ) : (
-                  <span className="form-hint" id="hint-conn-port">
-                    Whole number, 1–65535.
-                  </span>
-                )}
-              </div>
-            </div>
-            <div className="form-group">
-              <label className="form-label" htmlFor="input-conn-db">
-                Database name
-              </label>
-              <input
+                <TextInput
+                  id="input-port"
+                  label="Port"
+                  inputMode="numeric"
+                  description="Whole number, 1–65535."
+                  isRequired
+                  width="100%"
+                  value={String(form.port ?? '')}
+                  onChange={(val) => {
+                    const digits = val.replace(/\D/g, '');
+                    setForm({
+                      ...form,
+                      port: digits === '' ? '' : Number(digits),
+                    });
+                  }}
+                  status={formErrors.port ? { type: 'error', message: formErrors.port } : undefined}
+                />
+              </Grid>
+
+              <TextInput
                 id="input-conn-db"
-                className="form-input"
-                value={form.database_name}
+                label="Database name"
                 placeholder="mydb"
                 autoComplete="off"
-                spellCheck={false}
-                onChange={(e) => setForm({ ...form, database_name: e.target.value })}
-                aria-invalid={formErrors.database_name ? 'true' : undefined}
-                aria-describedby={formErrors.database_name ? 'err-conn-db' : undefined}
-                required
+                hasSpellCheck={false}
+                isRequired
+                width="100%"
+                value={form.database_name}
+                onChange={(val) => setForm({ ...form, database_name: val })}
+                status={
+                  formErrors.database_name
+                    ? { type: 'error', message: formErrors.database_name }
+                    : undefined
+                }
               />
-              {formErrors.database_name && (
-                <span className="form-error" id="err-conn-db" role="alert">
-                  {formErrors.database_name}
-                </span>
-              )}
-            </div>
-            <div className="form-row">
-              <div className="form-group">
-                <label className="form-label" htmlFor="input-conn-user">
-                  Username
-                </label>
-                <input
+
+              <Grid columns={{ minWidth: 160, max: 2 }} gap={3}>
+                <TextInput
                   id="input-conn-user"
-                  className="form-input"
-                  value={form.username}
+                  label="Username"
                   placeholder="postgres"
                   autoComplete="off"
-                  spellCheck={false}
-                  onChange={(e) => setForm({ ...form, username: e.target.value })}
-                  aria-invalid={formErrors.username ? 'true' : undefined}
-                  aria-describedby={formErrors.username ? 'err-conn-user' : undefined}
-                  required
+                  hasSpellCheck={false}
+                  isRequired
+                  width="100%"
+                  value={form.username}
+                  onChange={(val) => setForm({ ...form, username: val })}
+                  status={
+                    formErrors.username
+                      ? { type: 'error', message: formErrors.username }
+                      : undefined
+                  }
                 />
-                {formErrors.username && (
-                  <span className="form-error" id="err-conn-user" role="alert">
-                    {formErrors.username}
-                  </span>
-                )}
-              </div>
-              <div className="form-group">
-                <label className="form-label" htmlFor="input-conn-pass">
-                  Password
-                </label>
-                <input
+                <TextInput
                   id="input-conn-pass"
-                  className="form-input"
+                  label="Password"
                   type="password"
                   autoComplete={editConn ? 'off' : 'new-password'}
-                  value={form.password}
                   placeholder={editConn ? 'Leave blank to keep…' : 'Enter password…'}
-                  onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  aria-invalid={formErrors.password ? 'true' : undefined}
-                  aria-describedby={formErrors.password ? 'err-conn-pass' : 'hint-conn-pass'}
-                  required={!editConn}
+                  description={
+                    editConn ? 'Leave blank to keep the stored password.' : 'Stored encrypted.'
+                  }
+                  isRequired={!editConn}
+                  width="100%"
+                  value={form.password}
+                  onChange={(val) => setForm({ ...form, password: val })}
+                  status={
+                    formErrors.password
+                      ? { type: 'error', message: formErrors.password }
+                      : undefined
+                  }
                 />
-                {formErrors.password ? (
-                  <span className="form-error" id="err-conn-pass" role="alert">
-                    {formErrors.password}
-                  </span>
-                ) : (
-                  <span className="form-hint" id="hint-conn-pass">
-                    {editConn ? 'Leave blank to keep the stored password.' : 'Stored encrypted.'}
-                  </span>
-                )}
-              </div>
-            </div>
-            <label className="form-checkbox">
-              <input
-                type="checkbox"
-                checked={form.ssl_enabled}
-                onChange={(e) => setForm({ ...form, ssl_enabled: e.target.checked })}
+              </Grid>
+
+              <CheckboxInput
+                label="Enable SSL"
+                value={form.ssl_enabled}
+                onChange={(checked) => setForm({ ...form, ssl_enabled: checked })}
               />
-              <span className="text-sm">Enable SSL</span>
-            </label>
+            </VStack>
           </form>
         </Modal>
       )}
@@ -526,16 +501,18 @@ function Connections() {
             </>
           }
         >
-          <p className="text-sm">
-            Delete <span className="font-semibold">{confirmDelete.name}</span> permanently?
-          </p>
-          <p className="text-sm text-muted">
-            Stored credentials are removed. Past transfer history is preserved, while connections
-            with active transfers cannot be deleted.
-          </p>
+          <VStack gap={2}>
+            <Text>
+              Delete <Text weight="semibold">{confirmDelete.name}</Text> permanently?
+            </Text>
+            <Text type="supporting" color="secondary">
+              Stored credentials are removed. Past transfer history is preserved, while connections
+              with active transfers cannot be deleted.
+            </Text>
+          </VStack>
         </Modal>
       )}
-    </div>
+    </VStack>
   );
 }
 

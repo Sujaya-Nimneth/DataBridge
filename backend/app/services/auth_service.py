@@ -194,9 +194,9 @@ class AuthService:
             user=UserResponse.model_validate(user),
         )
 
-    async def _revoke_all(self, user_id: UUID) -> None:
+    async def _revoke_all(self, user_id: UUID) -> int:
         """Revoke all outstanding refresh tokens for a user in one query."""
-        await self.db.execute(
+        result = await self.db.execute(
             update(RefreshToken)
             .where(
                 RefreshToken.user_id == user_id,
@@ -206,6 +206,11 @@ class AuthService:
             .execution_options(synchronize_session=False)
         )
         await self.db.flush()
+        return int(getattr(result, "rowcount", 0) or 0)
+
+    async def revoke_user_sessions(self, user_id: UUID) -> int:
+        """Revoke all active refresh tokens belonging to ``user_id``."""
+        return await self._revoke_all(user_id)
 
     async def _purge_expired(self) -> None:
         """Delete expired refresh tokens so the table does not grow forever."""

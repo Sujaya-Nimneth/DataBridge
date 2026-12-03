@@ -101,7 +101,7 @@ Get current user profile. **Requires authentication.**
 
 #### GET `/api/admin/users`
 
-List all platform users with their connection and transfer counts.
+List platform users with their connection and transfer counts (paginated with `limit` default `50`, max `200`, and `offset` default `0`).
 **Requires the `admin` role** (403 otherwise).
 
 **Response (200):**
@@ -118,6 +118,32 @@ List all platform users with their connection and transfer counts.
     "transfer_count": 14
   }
 ]
+```
+
+#### PATCH `/api/admin/users/{user_id}`
+
+Update a user's `is_active` flag or `role` (`admin` / `user`). **Requires the `admin` role**.
+Deactivating an account immediately revokes all of its refresh tokens.
+Administrators cannot demote or deactivate their own account (**400 Bad Request**).
+
+**Request Body:**
+```json
+{
+  "is_active": true,
+  "role": "admin"
+}
+```
+
+#### POST `/api/admin/users/{user_id}/revoke-sessions`
+
+Immediately revoke all active refresh tokens for `user_id`. **Requires the `admin` role**.
+
+**Response (200):**
+```json
+{
+  "detail": "Sessions revoked",
+  "revoked_count": 2
+}
 ```
 
 ---
@@ -190,9 +216,10 @@ does not reset the recorded connection-test status.
 
 Delete a connection.
 
-Returns **409 Conflict** when any transfer job references the connection,
-because deleting it would destroy transfer history. Delete those transfers
-first, or keep the connection.
+Returns **409 Conflict** only when a **pending** or **running** transfer job
+currently references the connection. Once transfers reach a terminal state,
+deleting the connection succeeds while preserving `source_connection_name` and
+`target_connection_name` snapshots on historical transfer records.
 
 #### POST `/api/connections/{id}/test`
 
@@ -377,6 +404,12 @@ Get execution logs for a transfer.
 #### POST `/api/transfers/{id}/cancel`
 
 Cancel a running or pending transfer.
+
+#### DELETE `/api/transfers/{id}`
+
+Delete a terminal transfer job (`completed`, `failed`, or `cancelled`) and its
+execution logs. Returns **409 Conflict** while the transfer is `pending` or
+`running`.
 
 ---
 

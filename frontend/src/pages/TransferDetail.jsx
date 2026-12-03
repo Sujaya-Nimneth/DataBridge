@@ -8,40 +8,32 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { transfersAPI } from '../api/client';
 import { usePolling } from '../hooks/usePolling';
 import { Freshness, SkeletonBlock, EmptyState } from '../components/States';
 import Modal from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
-import { Heading } from '@astryxdesign/core/Text';
+import { Banner } from '@astryxdesign/core/Banner';
+import { Card } from '@astryxdesign/core/Card';
+import { Grid } from '@astryxdesign/core/Grid';
+import { HStack, VStack } from '@astryxdesign/core/Stack';
+import { Heading, Text } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
-import { HiOutlineArrowRight, HiOutlineArrowLeft, HiOutlineStop } from 'react-icons/hi';
-
-function formatDuration(start, end) {
-  if (!start) return '–';
-  const s = new Date(start);
-  const e = end ? new Date(end) : new Date();
-  const diff = Math.max(0, Math.floor((e - s) / 1000));
-  if (diff < 60) return `${diff}s`;
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ${diff % 60}s`;
-  return `${Math.floor(diff / 3600)}h ${Math.floor((diff % 3600) / 60)}m`;
-}
-
-const NUMBER_FMT = new Intl.NumberFormat();
-const RATE_FMT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
-const LOG_TIME_FMT = new Intl.DateTimeFormat(undefined, {
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-});
-
-const number = (n) => (n === null || n === undefined ? '–' : NUMBER_FMT.format(n));
+import {
+  HiOutlineArrowRight,
+  HiOutlineArrowLeft,
+  HiOutlineStop,
+  HiOutlineRefresh,
+  HiOutlineTrash,
+} from 'react-icons/hi';
+import { formatDuration, formatLogTime, formatNumber, formatRate } from '../utils/format';
 
 function TransferDetail() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const [job, setJob] = useState(null);
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -49,6 +41,7 @@ function TransferDetail() {
   const [updatedAt, setUpdatedAt] = useState(null);
   const [stale, setStale] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   // Keep the previous sample to derive a real rate, never a decorative pulse.
   const sampleRef = useRef(null);
@@ -111,10 +104,33 @@ function TransferDetail() {
     }
   };
 
+  const deleteTransfer = async () => {
+    try {
+      await transfersAPI.delete(id);
+      toast.success('Transfer deleted');
+      navigate('/transfers');
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Couldn't delete this transfer.");
+      setConfirmDelete(false);
+    }
+  };
+
+  const handleRerun = () => {
+    if (!job) return;
+    const params = new URLSearchParams({ new: '1' });
+    if (job.source_connection_id) params.set('source', job.source_connection_id);
+    if (job.target_connection_id) params.set('target', job.target_connection_id);
+    if (job.source_schema) params.set('source_schema', job.source_schema);
+    if (job.source_table) params.set('source_table', job.source_table);
+    if (job.target_schema) params.set('target_schema', job.target_schema);
+    if (job.target_table) params.set('target_table', job.target_table);
+    navigate(`/transfers?${params.toString()}`);
+  };
+
   if (loading) {
     return (
-      <div className="page-container">
-        <div className="detail-head">
+      <VStack gap={4} padding={4}>
+        <HStack>
           <Button
             label="All transfers"
             variant="ghost"
@@ -122,21 +138,21 @@ function TransferDetail() {
             href="/transfers"
             icon={<HiOutlineArrowLeft aria-hidden="true" />}
           />
-        </div>
-        <div className="card" aria-hidden="true">
-          <SkeletonBlock width="40%" height={26} />
-          <div className="mt-4">
+        </HStack>
+        <Card aria-hidden="true">
+          <VStack gap={3}>
+            <SkeletonBlock width="40%" height={26} />
             <SkeletonBlock width="100%" height={42} />
-          </div>
-        </div>
-      </div>
+          </VStack>
+        </Card>
+      </VStack>
     );
   }
 
   if (!job) {
     return (
-      <div className="page-container">
-        <div className="detail-head">
+      <VStack gap={4} padding={4}>
+        <HStack>
           <Button
             label="All transfers"
             variant="ghost"
@@ -144,16 +160,18 @@ function TransferDetail() {
             href="/transfers"
             icon={<HiOutlineArrowLeft aria-hidden="true" />}
           />
-        </div>
-        <EmptyState
-          title="Transfer not found"
-          action={
-            <Button label="Retry" variant="secondary" onClick={() => load().catch(() => {})} />
-          }
-        >
-          {loadError || 'This transfer may have been removed.'}
-        </EmptyState>
-      </div>
+        </HStack>
+        <Card>
+          <EmptyState
+            title="Transfer not found"
+            action={
+              <Button label="Retry" variant="secondary" onClick={() => load().catch(() => {})} />
+            }
+          >
+            {loadError || 'This transfer may have been removed.'}
+          </EmptyState>
+        </Card>
+      </VStack>
     );
   }
 
@@ -162,8 +180,8 @@ function TransferDetail() {
   const pct = total ? Math.min(100, Math.round((transferred / total) * 100)) : null;
 
   return (
-    <div className="page-container">
-      <div className="detail-head">
+    <VStack gap={4} padding={4}>
+      <HStack justify="between" align="center" wrap="wrap" gap={3}>
         <Button
           label="All transfers"
           variant="ghost"
@@ -172,124 +190,192 @@ function TransferDetail() {
           icon={<HiOutlineArrowLeft aria-hidden="true" />}
         />
         <Freshness updatedAt={updatedAt} onRefresh={() => load()} stale={stale} />
-      </div>
+      </HStack>
 
-      <div className="page-header">
-        <div>
+      <HStack justify="between" align="start" wrap="wrap" gap={3}>
+        <VStack gap={1}>
           <Heading level={1}>Transfer detail</Heading>
-          <p className="page-finding">
+          <Text color="secondary">
             {job.status === 'failed'
               ? 'This transfer failed. The error and logs explain what happened.'
               : job.status === 'running'
                 ? 'This transfer is running. Progress updates every 3 seconds.'
                 : job.status === 'completed'
-                  ? `Completed ${number(transferred)} rows in ${formatDuration(job.started_at, job.completed_at)}.`
+                  ? `Completed ${formatNumber(transferred)} rows in ${formatDuration(job.started_at, job.completed_at)}.`
                   : 'This transfer did not complete.'}
-          </p>
-        </div>
-        <div className="page-header-actions">
+          </Text>
+        </VStack>
+        <HStack gap={2} align="center" wrap="wrap">
           <StatusBadge status={job.status} />
-          {isLive && (
+          {isLive ? (
             <Button
               label="Cancel transfer"
               variant="destructive"
               onClick={() => setConfirmCancel(true)}
               icon={<HiOutlineStop aria-hidden="true" />}
             />
+          ) : (
+            <>
+              <Button
+                label="Re-run transfer"
+                variant="secondary"
+                onClick={handleRerun}
+                icon={<HiOutlineRefresh aria-hidden="true" />}
+              />
+              <Button
+                label="Delete"
+                variant="ghost"
+                onClick={() => setConfirmDelete(true)}
+                icon={<HiOutlineTrash aria-hidden="true" />}
+              />
+            </>
           )}
-        </div>
-      </div>
+        </HStack>
+      </HStack>
 
-      <section className="card" aria-label="Source and target">
-        <div className="transfer-summary-grid">
-          <div>
-            <div className="field-label">Source</div>
-            <div className="object-name">{job.source_connection_name || 'Unknown'}</div>
-            <div className="font-mono text-sm text-muted">{job.source_table}</div>
-          </div>
-          <HiOutlineArrowRight className="transfer-summary-arrow" aria-hidden="true" />
-          <div>
-            <div className="field-label">Target</div>
-            <div className="object-name">{job.target_connection_name || 'Unknown'}</div>
-            <div className="font-mono text-sm text-muted">{job.target_table}</div>
-          </div>
-        </div>
-        {job.filter_query && (
-          <div className="transfer-summary-extra">
-            Filter <code className="font-mono">{job.filter_query}</code>
-          </div>
-        )}
+      <section aria-label="Source and target">
+        <Card>
+          <VStack gap={3}>
+            <Grid columns={{ minWidth: 160, max: 3 }} gap={3} align="center">
+              <VStack gap={0.5}>
+                <Text type="label" color="secondary">
+                  Source
+                </Text>
+                <Text weight="semibold" size="lg">
+                  {job.source_connection_name || 'Unknown'}
+                </Text>
+                <Text type="code" size="sm" color="secondary">
+                  {job.source_table}
+                </Text>
+              </VStack>
+              <HStack justify="center">
+                <HiOutlineArrowRight aria-hidden="true" />
+              </HStack>
+              <VStack gap={0.5}>
+                <Text type="label" color="secondary">
+                  Target
+                </Text>
+                <Text weight="semibold" size="lg">
+                  {job.target_connection_name || 'Unknown'}
+                </Text>
+                <Text type="code" size="sm" color="secondary">
+                  {job.target_table}
+                </Text>
+              </VStack>
+            </Grid>
+            {job.filter_query && (
+              <HStack gap={2} align="center" wrap="wrap">
+                <Text type="supporting" color="secondary">
+                  Filter
+                </Text>
+                <Text type="code" size="sm">
+                  {job.filter_query}
+                </Text>
+              </HStack>
+            )}
+          </VStack>
+        </Card>
       </section>
 
-      <section className="card mt-6" aria-label="Progress">
-        <div className="card-header">
-          <h2 className="card-title">Progress</h2>
-          {isLive && rate !== null && (
-            <span className="text-sm text-muted" aria-live="polite">
-              {RATE_FMT.format(rate)} rows/s
-            </span>
-          )}
-        </div>
-        <div className="progress-figures">
-          <div>
-            <span className="stat-label">Transferred</span>
-            <span className="row-total-value">{number(transferred)}</span>
-          </div>
-          <div>
-            <span className="stat-label">Total</span>
-            <span className="row-total-value">{number(total)}</span>
-          </div>
-          <div>
-            <span className="stat-label">Duration</span>
-            <span className="row-total-value">
-              {formatDuration(job.started_at, job.completed_at)}
-            </span>
-          </div>
-        </div>
-        {(isLive || job.status === 'completed') && pct !== null && (
-          <div className="mt-4">
-            <ProgressBar
-              label="Rows transferred"
-              value={transferred}
-              max={total ?? 0}
-              hasValueLabel
-              formatValueLabel={() => `${number(transferred)} of ${number(total)} rows`}
-              variant={job.status === 'failed' ? 'error' : 'accent'}
-            />
-          </div>
-        )}
-        <span className="card-subtitle">
-          {pct !== null ? `${pct}% of ${number(total)} rows` : 'Row total not available yet'}
-        </span>
+      <section aria-label="Progress">
+        <Card>
+          <VStack gap={3}>
+            <HStack justify="between" align="center">
+              <Heading level={2}>Progress</Heading>
+              {isLive && rate !== null && (
+                <Text type="supporting" color="secondary" aria-live="polite" hasTabularNumbers>
+                  {formatRate(rate)}
+                </Text>
+              )}
+            </HStack>
+            <Grid columns={{ minWidth: 140, max: 3 }} gap={3}>
+              <VStack gap={0.5}>
+                <Text type="supporting" color="secondary">
+                  Transferred
+                </Text>
+                <Text type="display-3" weight="bold" hasTabularNumbers>
+                  {formatNumber(transferred)}
+                </Text>
+              </VStack>
+              <VStack gap={0.5}>
+                <Text type="supporting" color="secondary">
+                  Total
+                </Text>
+                <Text type="display-3" weight="bold" hasTabularNumbers>
+                  {formatNumber(total)}
+                </Text>
+              </VStack>
+              <VStack gap={0.5}>
+                <Text type="supporting" color="secondary">
+                  Duration
+                </Text>
+                <Text type="display-3" weight="bold" hasTabularNumbers>
+                  {formatDuration(job.started_at, job.completed_at)}
+                </Text>
+              </VStack>
+            </Grid>
+            {(isLive || job.status === 'completed') && pct !== null && (
+              <ProgressBar
+                label="Rows transferred"
+                value={transferred}
+                max={total ?? 0}
+                hasValueLabel
+                formatValueLabel={() =>
+                  `${formatNumber(transferred)} of ${formatNumber(total)} rows`
+                }
+                variant={job.status === 'failed' ? 'error' : 'accent'}
+              />
+            )}
+            <Text type="supporting" color="secondary">
+              {pct !== null
+                ? `${pct}% of ${formatNumber(total)} rows`
+                : 'Row total not available yet'}
+            </Text>
+          </VStack>
+        </Card>
       </section>
 
       {job.error_message && (
-        <section className="card mt-6" aria-label="Error">
-          <h2 className="card-title">Error</h2>
-          <p className="form-error font-mono mt-4">{job.error_message}</p>
+        <section aria-label="Error">
+          <Banner
+            status="error"
+            role="alert"
+            title="Transfer error"
+            description={job.error_message}
+            collapsible={false}
+            container="card"
+          />
         </section>
       )}
 
-      <section className="card mt-6" aria-label="Execution logs">
-        <div className="card-header">
-          <h2 className="card-title">Execution logs</h2>
-          <span className="card-subtitle">{logs.length} entries</span>
-        </div>
-        <div className="log-viewer" role="log" aria-live="polite" aria-relevant="additions">
-          {logs.length === 0 ? (
-            <p className="text-muted text-sm">No logs yet.</p>
-          ) : (
-            logs.map((log) => (
-              <div key={log.id} className="log-entry">
-                <time className="log-time" dateTime={log.timestamp}>
-                  {LOG_TIME_FMT.format(new Date(log.timestamp))}
-                </time>
-                <span className={`log-level ${log.level}`}>{log.level}</span>
-                <span className="log-message">{log.message}</span>
-              </div>
-            ))
-          )}
-        </div>
+      <section aria-label="Execution logs">
+        <Card>
+          <VStack gap={3}>
+            <HStack justify="between" align="baseline">
+              <Heading level={2}>Execution logs</Heading>
+              <Text type="supporting" color="secondary">
+                {logs.length} entries
+              </Text>
+            </HStack>
+            <div className="log-viewer" role="log" aria-live="polite" aria-relevant="additions">
+              {logs.length === 0 ? (
+                <Text type="supporting" color="secondary">
+                  No logs yet.
+                </Text>
+              ) : (
+                logs.map((log) => (
+                  <div key={log.id} className="log-entry">
+                    <time className="log-time" dateTime={log.timestamp}>
+                      {formatLogTime(log.timestamp)}
+                    </time>
+                    <span className={`log-level ${log.level}`}>{log.level}</span>
+                    <span className="log-message">{log.message}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </VStack>
+        </Card>
       </section>
 
       {confirmCancel && (
@@ -308,12 +394,30 @@ function TransferDetail() {
             </>
           }
         >
-          <p className="text-sm text-muted">
+          <Text type="supporting" color="secondary">
             Rows already staged are discarded. The target table is left untouched.
-          </p>
+          </Text>
         </Modal>
       )}
-    </div>
+
+      {confirmDelete && (
+        <Modal
+          title="Delete this transfer?"
+          maxWidth="440px"
+          onClose={() => setConfirmDelete(false)}
+          footer={
+            <>
+              <Button label="Cancel" variant="secondary" onClick={() => setConfirmDelete(false)} />
+              <Button label="Delete transfer" variant="destructive" onClick={deleteTransfer} />
+            </>
+          }
+        >
+          <Text type="supporting" color="secondary">
+            This permanently removes the transfer record and its execution logs.
+          </Text>
+        </Modal>
+      )}
+    </VStack>
   );
 }
 

@@ -7,7 +7,7 @@
 | Docker | 20.10+ | Container runtime |
 | Docker Compose | 2.0+ | Multi-container orchestration |
 | Python | 3.11+ | Backend (if running without Docker) |
-| Node.js | 20+ | Frontend (if running without Docker) |
+| Node.js | 22+ | Frontend (if running without Docker) |
 | PostgreSQL | 14+ | Application database (if running without Docker) |
 | Redis | 7+ | Celery broker (if running without Docker) |
 
@@ -197,6 +197,11 @@ npm run dev
 | `CORS_ORIGINS` | ["http://localhost:5173"] | Allowed CORS origins (JSON array) |
 | `TRANSFER_BATCH_SIZE` | 1000 | Rows per transfer batch |
 | `TRANSFER_MAX_PREVIEW_ROWS` | 100 | Max preview rows |
+| `REMOTE_QUERY_TIMEOUT_MS` | 15000 | Query timeout (ms) for remote discovery/preview/source reads |
+| `ALLOW_PRIVATE_NETWORK_HOSTS` | false | Allow RFC1918/loopback targets outside `DEBUG=true` |
+| `ALLOWED_INTERNAL_HOSTS` | [] | JSON list of explicitly permitted internal hostnames (e.g. `["demo-postgres","demo-mysql"]`) |
+| `TRUSTED_PROXY_IPS` | `["127.0.0.1/32","::1/128","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"]` | CIDRs allowed to supply `X-Forwarded-For` / `X-Real-IP` for rate limiting |
+| `ENABLE_API_DOCS` | null | Enable `/docs` & `/redoc` (defaults to enabled only when `DEBUG=true`) |
 | `POOL_SIZE` | 5 | SQLAlchemy pool size |
 | `MAX_OVERFLOW` | 10 | SQLAlchemy max overflow |
 
