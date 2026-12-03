@@ -92,7 +92,7 @@ function TransferDetail() {
   }, [load]);
 
   const isLive = job?.status === 'running' || job?.status === 'pending';
-  const { error: pollError } = usePolling(load, 3000, Boolean(isLive));
+  const { error: pollError } = usePolling(load, 3000, Boolean(isLive), false);
 
   useEffect(() => {
     if (pollError) setStale(true);

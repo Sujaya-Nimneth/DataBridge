@@ -31,6 +31,7 @@ function Monitoring() {
   const [connStatuses, setConnStatuses] = useState([]);
   const [activity, setActivity] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [updatedAt, setUpdatedAt] = useState(null);
   const [loadError, setLoadError] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -42,7 +43,8 @@ function Monitoring() {
     setSearchParams(id === 'overview' ? {} : { view: id }, { replace: true });
   };
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
     setLoadError(false);
     try {
       const [statsRes, metricsRes, connRes, activityRes] = await Promise.all([
@@ -61,6 +63,7 @@ function Monitoring() {
       toast.error("Couldn't load monitoring data");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
@@ -108,8 +111,8 @@ function Monitoring() {
         <div className="page-header-actions">
           <Freshness
             updatedAt={updatedAt}
-            onRefresh={loadAll}
-            loading={loading}
+            onRefresh={() => loadAll(true)}
+            loading={loading || refreshing}
             stale={loadError}
           />
           {isAdmin && <Button label="Users" variant="secondary" href="/admin/users" />}

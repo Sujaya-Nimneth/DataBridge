@@ -91,10 +91,12 @@ function Dashboard() {
   const [activity, setActivity] = useState([]);
   const [connStatuses, setConnStatuses] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [updatedAt, setUpdatedAt] = useState(null);
 
-  const loadDashboard = async () => {
+  const loadDashboard = async (isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
     setLoadError(null);
     try {
       const [statsRes, activityRes, connRes] = await Promise.all([
@@ -110,6 +112,7 @@ function Dashboard() {
       setLoadError(err.response?.data?.message || "Couldn't load dashboard data.");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
@@ -125,7 +128,12 @@ function Dashboard() {
           {!loading && !loadError && <Finding stats={stats} />}
         </div>
         <div className="page-header-actions">
-          <Freshness updatedAt={updatedAt} onRefresh={loadDashboard} loading={loading} />
+          <Freshness
+            updatedAt={updatedAt}
+            onRefresh={() => loadDashboard(true)}
+            loading={loading || refreshing}
+            stale={Boolean(loadError && stats)}
+          />
           <Button label="New transfer" variant="primary" href="/transfers?new=1" />
         </div>
       </div>

@@ -9,6 +9,7 @@ import {
   Routes,
   Route,
   Navigate,
+  Outlet,
   Link as RouterLinkComponent,
 } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -16,6 +17,7 @@ import { Toaster } from 'react-hot-toast';
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { LinkProvider } from '@astryxdesign/core/Link';
 
+import ErrorBoundary from './components/ErrorBoundary';
 import Sidebar from './components/Sidebar';
 
 // Astryx link-rendering components pass `href` and `to={href}`. React Router's
@@ -68,9 +70,10 @@ function ProtectedRoute({ children }) {
   return children;
 }
 
-function AppLayout({ children }) {
+function AppLayout() {
   // AppShell owns the skip link, the main landmark, the responsive mobile nav
-  // drawer and its focus trap/restore. Pages keep their own h1 inside children.
+  // drawer and its focus trap/restore. Suspense lives around Outlet so the
+  // sidebar rail stays mounted while lazy route chunks load.
   return (
     <AppShell
       contentPadding={0}
@@ -79,7 +82,9 @@ function AppLayout({ children }) {
       mobileNav={{ breakpoint: 'lg' }}
       sideNav={<Sidebar />}
     >
-      {children}
+      <Suspense fallback={<PageFallback />}>
+        <Outlet />
+      </Suspense>
     </AppShell>
   );
 }
@@ -88,82 +93,32 @@ function AppRoutes() {
   const { user } = useAuth();
 
   return (
-    <Suspense fallback={<PageFallback />}>
-      <Routes>
-        <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
-        <Route
-          path="/"
-          element={
-            <ProtectedRoute>
-              <AppLayout>
-                <Dashboard />
-              </AppLayout>
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/connections"
-          element={
-            <ProtectedRoute>
-              <AppLayout>
-                <Connections />
-              </AppLayout>
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/explorer"
-          element={
-            <ProtectedRoute>
-              <AppLayout>
-                <Explorer />
-              </AppLayout>
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/transfers"
-          element={
-            <ProtectedRoute>
-              <AppLayout>
-                <Transfers />
-              </AppLayout>
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/transfers/:id"
-          element={
-            <ProtectedRoute>
-              <AppLayout>
-                <TransferDetail />
-              </AppLayout>
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/monitoring"
-          element={
-            <ProtectedRoute>
-              <AppLayout>
-                <Monitoring />
-              </AppLayout>
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/admin/users"
-          element={
-            <ProtectedRoute>
-              <AppLayout>
-                <AdminUsers />
-              </AppLayout>
-            </ProtectedRoute>
-          }
-        />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </Suspense>
+    <Routes>
+      <Route
+        path="/login"
+        element={
+          <Suspense fallback={<PageFallback />}>
+            {user ? <Navigate to="/" replace /> : <Login />}
+          </Suspense>
+        }
+      />
+      <Route
+        element={
+          <ProtectedRoute>
+            <AppLayout />
+          </ProtectedRoute>
+        }
+      >
+        <Route path="/" element={<Dashboard />} />
+        <Route path="/connections" element={<Connections />} />
+        <Route path="/explorer" element={<Explorer />} />
+        <Route path="/transfers" element={<Transfers />} />
+        <Route path="/transfers/:id" element={<TransferDetail />} />
+        <Route path="/monitoring" element={<Monitoring />} />
+        <Route path="/admin/users" element={<AdminUsers />} />
+      </Route>
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   );
 }
 
@@ -193,7 +148,9 @@ function App() {
               },
             }}
           />
-          <AppRoutes />
+          <ErrorBoundary>
+            <AppRoutes />
+          </ErrorBoundary>
         </Router>
       </AuthProvider>
     </LinkProvider>

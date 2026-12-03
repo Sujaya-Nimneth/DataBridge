@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-export function usePolling(fetchFn, interval = 3000, shouldPoll = true) {
+export function usePolling(fetchFn, interval = 3000, shouldPoll = true, immediate = true) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -64,13 +64,17 @@ export function usePolling(fetchFn, interval = 3000, shouldPoll = true) {
       }
     };
 
-    poll();
+    if (immediate) {
+      poll();
+    } else {
+      timeoutRef.current = setTimeout(poll, interval);
+    }
 
     return () => {
       cancelled = true;
       stop();
     };
-  }, [shouldPoll, interval, stop]);
+  }, [shouldPoll, interval, immediate, stop]);
 
   return { data, error, loading, stop };
 }
