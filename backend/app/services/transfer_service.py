@@ -148,12 +148,16 @@ class TransferService:
                 detail=f"Cannot cancel transfer in '{job.status.value}' state",
             )
 
-        # Revoke Celery task if running
+        # Revoke Celery task if running (offloaded so Redis I/O never blocks the loop)
         if job.celery_task_id:
             try:
+                from functools import partial
+
                 from app.workers.celery_app import celery_app
 
-                celery_app.control.revoke(job.celery_task_id, terminate=True)
+                await to_thread.run_sync(
+                    partial(celery_app.control.revoke, job.celery_task_id, terminate=True)
+                )
             except Exception:
                 pass
 

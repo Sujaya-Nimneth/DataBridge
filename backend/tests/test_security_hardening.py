@@ -190,6 +190,7 @@ async def test_login_rate_limit(client):
         assert all(r.status_code in (401, 429) for r in responses)
         assert responses[-1].status_code == 429
         assert "Too many requests" in responses[-1].json()["message"]
+        assert int(responses[-1].headers["Retry-After"]) >= 1
     finally:
         limiter.enabled = was_enabled
         limiter.reset()
@@ -381,3 +382,35 @@ async def test_connection_create_blocks_metadata_endpoint(client, auth_headers):
     )
     assert response.status_code == 400
     assert "metadata" in response.json()["message"].lower()
+
+
+def test_get_client_ip_honours_trusted_proxies_only():
+    from starlette.requests import Request
+
+    from app.rate_limit import get_client_ip
+
+    def _req(peer: str, headers: dict[str, str]):
+        raw_headers = [(k.lower().encode(), v.encode()) for k, v in headers.items()]
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/auth/login",
+            "headers": raw_headers,
+            "client": (peer, 12345),
+        }
+        return Request(scope)
+
+    # Untrusted peer cannot spoof X-Forwarded-For or X-Real-IP
+    assert (
+        get_client_ip(_req("203.0.113.50", {"X-Forwarded-For": "1.2.3.4", "X-Real-IP": "5.6.7.8"}))
+        == "203.0.113.50"
+    )
+
+    # Trusted proxy (e.g. nginx on Docker bridge) resolves rightmost untrusted hop
+    assert (
+        get_client_ip(_req("172.18.0.5", {"X-Forwarded-For": "9.9.9.9, 198.51.100.7"}))
+        == "198.51.100.7"
+    )
+
+    # Trusted proxy falls back to X-Real-IP if XFF is absent
+    assert get_client_ip(_req("127.0.0.1", {"X-Real-IP": "198.51.100.42"})) == "198.51.100.42"

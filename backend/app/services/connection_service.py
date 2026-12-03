@@ -8,6 +8,7 @@ import time
 from datetime import UTC, datetime
 from uuid import UUID
 
+from anyio import to_thread
 from fastapi import HTTPException, status
 from sqlalchemy import create_engine, func, or_, select, text
 from sqlalchemy.engine import URL
@@ -183,24 +184,28 @@ class ConnectionService:
         self.invalidate_engine(connection_id)
         return {"message": "Connection deleted successfully"}
 
-    async def test_connection(self, connection_id: UUID, user_id: UUID) -> ConnectionTest:
-        """Test database connectivity and update status."""
-        conn = await self._get_connection_or_404(connection_id, user_id)
-        engine = None
-
+    @staticmethod
+    def _probe_connection_sync(url: URL, connect_args: dict) -> float:
+        """Execute a synchronous SELECT 1 probe off the event loop."""
+        engine = create_engine(url, connect_args=connect_args, poolclass=NullPool)
         try:
-            validate_remote_host(decrypt_value(conn.host), conn.port)
-            url = self.build_url(conn, sync=True)
-            engine = create_engine(
-                url,
-                connect_args=self.connect_args(conn),
-                poolclass=NullPool,
-            )
-
             start_time = time.time()
             with engine.connect() as connection:
                 connection.execute(text("SELECT 1"))
-            latency = (time.time() - start_time) * 1000  # ms
+            return (time.time() - start_time) * 1000
+        finally:
+            engine.dispose()
+
+    async def test_connection(self, connection_id: UUID, user_id: UUID) -> ConnectionTest:
+        """Test database connectivity and update status."""
+        conn = await self._get_connection_or_404(connection_id, user_id)
+
+        try:
+            host = decrypt_value(conn.host)
+            await to_thread.run_sync(validate_remote_host, host, conn.port)
+            url = self.build_url(conn, sync=True)
+            connect_args = self.connect_args(conn)
+            latency = await to_thread.run_sync(self._probe_connection_sync, url, connect_args)
 
             # Update connection status
             conn.last_tested_at = datetime.now(UTC)
@@ -230,9 +235,6 @@ class ConnectionService:
                 success=False,
                 message=f"Connection failed: {reason}",
             )
-        finally:
-            if engine is not None:
-                engine.dispose()
 
     async def get_connection_model(self, connection_id: UUID, user_id: UUID) -> DatabaseConnection:
         """
