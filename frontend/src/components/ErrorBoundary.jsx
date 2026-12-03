@@ -26,7 +26,7 @@ class ErrorBoundary extends Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="page-container">
+        <VStack gap={4} padding={4}>
           <Card>
             <VStack gap={3} align="start">
               <Heading level={1}>Something went wrong</Heading>
@@ -36,7 +36,7 @@ class ErrorBoundary extends Component {
               <Button label="Reload page" variant="primary" onClick={this.handleReset} />
             </VStack>
           </Card>
-        </div>
+        </VStack>
       );
     }
     return this.props.children;
