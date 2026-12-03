@@ -53,4 +53,27 @@ describe('Connections page validation', () => {
       expect(screen.getByText('Password is required')).toBeInTheDocument();
     });
   });
+
+  it('shows last_test_message inline when a connection test failed', async () => {
+    listMock.mockResolvedValue({
+      data: [
+        {
+          id: 'c-fail',
+          name: 'Broken PG',
+          db_type: 'postgresql',
+          host: 'db.local',
+          port: 5432,
+          database_name: 'app',
+          is_active: true,
+          last_test_status: 'failed',
+          last_test_message: 'Connection timed out after 5s',
+          last_tested_at: '2026-12-03T10:00:00Z',
+        },
+      ],
+    });
+
+    render(<Connections />);
+
+    expect(await screen.findByText('Connection timed out after 5s')).toBeInTheDocument();
+  });
 });

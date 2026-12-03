@@ -8,7 +8,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { transfersAPI } from '../api/client';
 import { usePolling } from '../hooks/usePolling';
@@ -18,30 +18,18 @@ import { StatusBadge } from '../components/StatusBadge';
 import { Heading } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
-import { HiOutlineArrowRight, HiOutlineArrowLeft, HiOutlineStop } from 'react-icons/hi';
-
-function formatDuration(start, end) {
-  if (!start) return '–';
-  const s = new Date(start);
-  const e = end ? new Date(end) : new Date();
-  const diff = Math.max(0, Math.floor((e - s) / 1000));
-  if (diff < 60) return `${diff}s`;
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ${diff % 60}s`;
-  return `${Math.floor(diff / 3600)}h ${Math.floor((diff % 3600) / 60)}m`;
-}
-
-const NUMBER_FMT = new Intl.NumberFormat();
-const RATE_FMT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
-const LOG_TIME_FMT = new Intl.DateTimeFormat(undefined, {
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-});
-
-const number = (n) => (n === null || n === undefined ? '–' : NUMBER_FMT.format(n));
+import {
+  HiOutlineArrowRight,
+  HiOutlineArrowLeft,
+  HiOutlineStop,
+  HiOutlineRefresh,
+  HiOutlineTrash,
+} from 'react-icons/hi';
+import { formatDuration, formatLogTime, formatNumber, formatRate } from '../utils/format';
 
 function TransferDetail() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const [job, setJob] = useState(null);
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -49,6 +37,7 @@ function TransferDetail() {
   const [updatedAt, setUpdatedAt] = useState(null);
   const [stale, setStale] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   // Keep the previous sample to derive a real rate, never a decorative pulse.
   const sampleRef = useRef(null);
@@ -109,6 +98,29 @@ function TransferDetail() {
     } catch {
       toast.error("Couldn't cancel this transfer. It may have already finished.");
     }
+  };
+
+  const deleteTransfer = async () => {
+    try {
+      await transfersAPI.delete(id);
+      toast.success('Transfer deleted');
+      navigate('/transfers');
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Couldn't delete this transfer.");
+      setConfirmDelete(false);
+    }
+  };
+
+  const handleRerun = () => {
+    if (!job) return;
+    const params = new URLSearchParams({ new: '1' });
+    if (job.source_connection_id) params.set('source', job.source_connection_id);
+    if (job.target_connection_id) params.set('target', job.target_connection_id);
+    if (job.source_schema) params.set('source_schema', job.source_schema);
+    if (job.source_table) params.set('source_table', job.source_table);
+    if (job.target_schema) params.set('target_schema', job.target_schema);
+    if (job.target_table) params.set('target_table', job.target_table);
+    navigate(`/transfers?${params.toString()}`);
   };
 
   if (loading) {
@@ -183,19 +195,34 @@ function TransferDetail() {
               : job.status === 'running'
                 ? 'This transfer is running. Progress updates every 3 seconds.'
                 : job.status === 'completed'
-                  ? `Completed ${number(transferred)} rows in ${formatDuration(job.started_at, job.completed_at)}.`
+                  ? `Completed ${formatNumber(transferred)} rows in ${formatDuration(job.started_at, job.completed_at)}.`
                   : 'This transfer did not complete.'}
           </p>
         </div>
         <div className="page-header-actions">
           <StatusBadge status={job.status} />
-          {isLive && (
+          {isLive ? (
             <Button
               label="Cancel transfer"
               variant="destructive"
               onClick={() => setConfirmCancel(true)}
               icon={<HiOutlineStop aria-hidden="true" />}
             />
+          ) : (
+            <>
+              <Button
+                label="Re-run transfer"
+                variant="secondary"
+                onClick={handleRerun}
+                icon={<HiOutlineRefresh aria-hidden="true" />}
+              />
+              <Button
+                label="Delete"
+                variant="ghost"
+                onClick={() => setConfirmDelete(true)}
+                icon={<HiOutlineTrash aria-hidden="true" />}
+              />
+            </>
           )}
         </div>
       </div>
@@ -226,18 +253,18 @@ function TransferDetail() {
           <h2 className="card-title">Progress</h2>
           {isLive && rate !== null && (
             <span className="text-sm text-muted" aria-live="polite">
-              {RATE_FMT.format(rate)} rows/s
+              {formatRate(rate)}
             </span>
           )}
         </div>
         <div className="progress-figures">
           <div>
             <span className="stat-label">Transferred</span>
-            <span className="row-total-value">{number(transferred)}</span>
+            <span className="row-total-value">{formatNumber(transferred)}</span>
           </div>
           <div>
             <span className="stat-label">Total</span>
-            <span className="row-total-value">{number(total)}</span>
+            <span className="row-total-value">{formatNumber(total)}</span>
           </div>
           <div>
             <span className="stat-label">Duration</span>
@@ -253,13 +280,13 @@ function TransferDetail() {
               value={transferred}
               max={total ?? 0}
               hasValueLabel
-              formatValueLabel={() => `${number(transferred)} of ${number(total)} rows`}
+              formatValueLabel={() => `${formatNumber(transferred)} of ${formatNumber(total)} rows`}
               variant={job.status === 'failed' ? 'error' : 'accent'}
             />
           </div>
         )}
         <span className="card-subtitle">
-          {pct !== null ? `${pct}% of ${number(total)} rows` : 'Row total not available yet'}
+          {pct !== null ? `${pct}% of ${formatNumber(total)} rows` : 'Row total not available yet'}
         </span>
       </section>
 
@@ -282,7 +309,7 @@ function TransferDetail() {
             logs.map((log) => (
               <div key={log.id} className="log-entry">
                 <time className="log-time" dateTime={log.timestamp}>
-                  {LOG_TIME_FMT.format(new Date(log.timestamp))}
+                  {formatLogTime(log.timestamp)}
                 </time>
                 <span className={`log-level ${log.level}`}>{log.level}</span>
                 <span className="log-message">{log.message}</span>
@@ -310,6 +337,24 @@ function TransferDetail() {
         >
           <p className="text-sm text-muted">
             Rows already staged are discarded. The target table is left untouched.
+          </p>
+        </Modal>
+      )}
+
+      {confirmDelete && (
+        <Modal
+          title="Delete this transfer?"
+          maxWidth="440px"
+          onClose={() => setConfirmDelete(false)}
+          footer={
+            <>
+              <Button label="Cancel" variant="secondary" onClick={() => setConfirmDelete(false)} />
+              <Button label="Delete transfer" variant="destructive" onClick={deleteTransfer} />
+            </>
+          }
+        >
+          <p className="text-sm text-muted">
+            This permanently removes the transfer record and its execution logs.
           </p>
         </Modal>
       )}

@@ -8,6 +8,7 @@ import Modal from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
 import { EmptyState, InlineError } from '../components/States';
 import { parseApiError } from '../utils/errors';
+import { formatDateTime } from '../utils/format';
 import { Heading } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import toast from 'react-hot-toast';
@@ -27,11 +28,6 @@ const FIELD_INPUT_IDS = {
   username: 'input-conn-user',
   password: 'input-conn-pass',
 };
-
-const TESTED_DATE_FMT = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-});
 
 function Connections() {
   const [connections, setConnections] = useState([]);
@@ -258,10 +254,14 @@ function Connections() {
                 {!conn.is_active && <StatusBadge status="inactive" label="inactive" />}
                 {conn.last_tested_at && (
                   <span className="text-xs text-muted" style={{ marginLeft: 'auto' }}>
-                    Tested {TESTED_DATE_FMT.format(new Date(conn.last_tested_at))}
+                    Tested {formatDateTime(conn.last_tested_at)}
                   </span>
                 )}
               </div>
+
+              {conn.last_test_status === 'failed' && conn.last_test_message && (
+                <p className="text-xs text-danger mt-2">{conn.last_test_message}</p>
+              )}
 
               <div className="connection-actions">
                 <Button

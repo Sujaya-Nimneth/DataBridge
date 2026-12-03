@@ -16,15 +16,13 @@ import { useAuth } from '../context/AuthContext';
 import { SkeletonRows, EmptyState, InlineError } from '../components/States';
 import { StatusBadge } from '../components/StatusBadge';
 import Modal from '../components/Modal';
+import { formatDate, formatNumber } from '../utils/format';
 import { Card } from '@astryxdesign/core/Card';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { VStack, HStack } from '@astryxdesign/core/Stack';
 import { Button } from '@astryxdesign/core/Button';
 import { Table, proportional, pixel } from '@astryxdesign/core/Table';
 import { HiOutlineArrowLeft } from 'react-icons/hi';
-
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
-const numberFormat = new Intl.NumberFormat();
 
 const buildColumns = ({ currentUserId, busyId, onAction }) => [
   {
@@ -61,20 +59,20 @@ const buildColumns = ({ currentUserId, busyId, onAction }) => [
     header: 'Connections',
     width: pixel(104),
     align: 'end',
-    renderCell: (u) => numberFormat.format(u.connection_count),
+    renderCell: (u) => formatNumber(u.connection_count),
   },
   {
     key: 'transfer_count',
     header: 'Transfers',
     width: pixel(96),
     align: 'end',
-    renderCell: (u) => numberFormat.format(u.transfer_count),
+    renderCell: (u) => formatNumber(u.transfer_count),
   },
   {
     key: 'created_at',
     header: 'Joined',
     width: pixel(120),
-    renderCell: (u) => <Text color="secondary">{dateFormat.format(new Date(u.created_at))}</Text>,
+    renderCell: (u) => <Text color="secondary">{formatDate(u.created_at)}</Text>,
   },
   {
     key: 'actions',
@@ -245,7 +243,7 @@ function AdminUsers() {
           <Text type="supporting" color="secondary" aria-live="polite">
             {loading
               ? 'Loading…'
-              : `${numberFormat.format(users.length)} registered account${users.length === 1 ? '' : 's'}.`}
+              : `${formatNumber(users.length)} registered account${users.length === 1 ? '' : 's'}.`}
           </Text>
         </VStack>
         <Button label="Refresh" variant="secondary" onClick={load} isDisabled={loading} />

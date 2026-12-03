@@ -66,7 +66,10 @@ describe('Dashboard page', () => {
 
     renderDashboard();
 
-    expect(await screen.findByText('public.users → warehouse.users')).toBeInTheDocument();
+    const activityLink = await screen.findByRole('link', {
+      name: 'public.users → warehouse.users',
+    });
+    expect(activityLink).toHaveAttribute('href', '/transfers/t1');
     expect(screen.getByText('Prod PG')).toBeInTheDocument();
     expect(screen.getByText('12,500')).toBeInTheDocument();
     expect(screen.getByText('87.5')).toBeInTheDocument();

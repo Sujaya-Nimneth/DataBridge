@@ -3,7 +3,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { monitoringAPI } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import toast from 'react-hot-toast';
@@ -14,16 +14,7 @@ import { Badge } from '@astryxdesign/core/Badge';
 import { Heading } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import { HiOutlineDatabase, HiOutlineClipboardList } from 'react-icons/hi';
-
-const NUMBER_FMT = new Intl.NumberFormat();
-const DATE_TIME_FMT = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-});
-const WEEKDAY_FMT = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
-const DATE_MEDIUM_FMT = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
-
-const number = (n) => (n === null || n === undefined ? '–' : NUMBER_FMT.format(n));
+import { formatCalendarDate, formatDateTime, formatNumber } from '../utils/format';
 
 function Monitoring() {
   const [stats, setStats] = useState(null);
@@ -70,11 +61,6 @@ function Monitoring() {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
-
-  const formatTime = (ts) => {
-    if (!ts) return '–';
-    return DATE_TIME_FMT.format(new Date(ts));
-  };
 
   if (loading) {
     return (
@@ -141,12 +127,12 @@ function Monitoring() {
             <div className="stats-grid stats-grid-4">
               <div className="stat-card">
                 <span className="stat-label">Total transfers</span>
-                <span className="stat-value">{number(stats?.total_transfers ?? 0)}</span>
+                <span className="stat-value">{formatNumber(stats?.total_transfers ?? 0)}</span>
               </div>
               <div className="stat-card">
                 <span className="stat-label">Finished successfully</span>
                 <span className="stat-value">
-                  {number(stats?.success_rate ?? 0)}
+                  {formatNumber(stats?.success_rate ?? 0)}
                   <span className="stat-unit">%</span>
                 </span>
               </div>
@@ -160,7 +146,9 @@ function Monitoring() {
               </div>
               <div className="stat-card">
                 <span className="stat-label">Rows moved</span>
-                <span className="stat-value">{number(stats?.total_rows_transferred ?? 0)}</span>
+                <span className="stat-value">
+                  {formatNumber(stats?.total_rows_transferred ?? 0)}
+                </span>
               </div>
             </div>
 
@@ -212,10 +200,7 @@ function Monitoring() {
                   {metrics?.daily_transfers?.map((day) => {
                     const heightPct =
                       maxDailyCount > 0 ? Math.max((day.count / maxDailyCount) * 100, 3) : 3;
-                    const [year, month, dayOfMonth] = day.date.split('-').map(Number);
-                    const date = new Date(year, month - 1, dayOfMonth);
-                    const label = WEEKDAY_FMT.format(date);
-                    const full = DATE_MEDIUM_FMT.format(date);
+                    const { weekday: label, full } = formatCalendarDate(day.date);
                     return (
                       <div key={day.date} className="bar-chart-column">
                         <span className="bar-chart-value">{day.count}</span>
@@ -268,7 +253,9 @@ function Monitoring() {
                         <td>
                           <StatusBadge status={conn.status} />
                         </td>
-                        <td className="text-sm text-muted">{formatTime(conn.last_tested_at)}</td>
+                        <td className="text-sm text-muted">
+                          {formatDateTime(conn.last_tested_at)}
+                        </td>
                         <td className="text-sm text-muted truncate">{conn.message || '–'}</td>
                       </tr>
                     ))}
@@ -301,12 +288,14 @@ function Monitoring() {
                   <tbody>
                     {activity.map((item) => (
                       <tr key={item.id}>
-                        <td>{item.description}</td>
+                        <td>
+                          <Link to={`/transfers/${item.id}`}>{item.description}</Link>
+                        </td>
                         <td>
                           <StatusBadge status={item.status} />
                         </td>
-                        <td className="text-sm">{number(item.rows)}</td>
-                        <td className="text-sm text-muted">{formatTime(item.timestamp)}</td>
+                        <td className="text-sm">{formatNumber(item.rows)}</td>
+                        <td className="text-sm text-muted">{formatDateTime(item.timestamp)}</td>
                       </tr>
                     ))}
                   </tbody>

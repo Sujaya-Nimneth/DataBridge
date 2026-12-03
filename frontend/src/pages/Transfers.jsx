@@ -2,7 +2,7 @@
  * Transfer jobs - creation wizard and history
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { connectionsAPI, discoveryAPI, transfersAPI } from '../api/client';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -11,6 +11,7 @@ import Modal from '../components/Modal';
 import { TabList } from '../components/Tabs';
 import { StatusBadge } from '../components/StatusBadge';
 import { EmptyState } from '../components/States';
+import { formatDuration, formatNumber } from '../utils/format';
 import { Heading } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
@@ -21,20 +22,24 @@ import {
   HiOutlineEye,
   HiOutlineArrowRight,
   HiOutlineSwitchHorizontal,
+  HiOutlineTrash,
 } from 'react-icons/hi';
 
-const NUMBER_FMT = new Intl.NumberFormat();
+const PAGE_SIZE = 50;
 const IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-const formatRows = (n) => (n === null || n === undefined ? '?' : NUMBER_FMT.format(n));
+const formatRows = (n) => (n === null || n === undefined ? '?' : formatNumber(n));
 
 function Transfers() {
   const [transfers, setTransfers] = useState([]);
   const [connections, setConnections] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [showWizard, setShowWizard] = useState(false);
   const [wizardStep, setWizardStep] = useState(1);
   const [confirmCancel, setConfirmCancel] = useState(null);
+  const [confirmDelete, setConfirmDelete] = useState(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [wizardErrors, setWizardErrors] = useState([]);
   const location = useLocation();
@@ -67,8 +72,40 @@ function Transfers() {
     rename: {},
   });
 
+  const buildListParams = useCallback(
+    (offset = 0) => ({
+      ...(statusFilter !== 'all' ? { status: statusFilter } : {}),
+      limit: PAGE_SIZE,
+      offset,
+    }),
+    [statusFilter],
+  );
+
+  const loadData = useCallback(
+    async ({ offset = 0, append = false } = {}) => {
+      if (append) setLoadingMore(true);
+      try {
+        const requests = [transfersAPI.list(buildListParams(offset))];
+        if (!append) requests.push(connectionsAPI.list());
+        const [txRes, connRes] = await Promise.all(requests);
+        setTransfers((prev) => (append ? [...prev, ...txRes.data] : txRes.data));
+        setHasMore(txRes.data.length === PAGE_SIZE);
+        if (connRes) setConnections(connRes.data);
+      } catch {
+        toast.error('Failed to load transfers');
+      } finally {
+        setLoading(false);
+        setLoadingMore(false);
+      }
+    },
+    [buildListParams],
+  );
+
   useEffect(() => {
     loadData();
+  }, [loadData]);
+
+  useEffect(() => {
     if (sourceTableState) {
       setWizardForm((prev) => ({
         ...prev,
@@ -81,7 +118,30 @@ function Transfers() {
       setShowWizard(true);
       setWizardStep(2);
     } else if (newParam === '1') {
-      // Deep link from the Dashboard's primary action.
+      const source = searchParams.get('source') || '';
+      const target = searchParams.get('target') || '';
+      const sourceSchema = searchParams.get('source_schema') || '';
+      const sourceTable = searchParams.get('source_table') || '';
+      const targetSchema = searchParams.get('target_schema') || '';
+      const targetTable = searchParams.get('target_table') || '';
+      if (source || target || sourceTable || targetTable) {
+        setWizardForm((prev) => ({
+          ...prev,
+          source_connection_id: source,
+          source_schema: sourceSchema,
+          source_table: sourceTable,
+          target_connection_id: target,
+          target_schema: targetSchema,
+          target_table: targetTable,
+        }));
+        if (source) {
+          loadSchemas(source, setSourceSchemas);
+          loadTables(source, sourceSchema, setSourceTables);
+        }
+        if (target) {
+          loadSchemas(target, setTargetSchemas);
+        }
+      }
       setShowWizard(true);
       setWizardStep(1);
     }
@@ -93,29 +153,13 @@ function Transfers() {
   const hasRunning = transfers.some((t) => t.status === 'running' || t.status === 'pending');
   usePolling(
     async (signal) => {
-      const params = statusFilter !== 'all' ? { status: statusFilter } : undefined;
-      const res = await transfersAPI.list(params, signal);
+      const res = await transfersAPI.list(buildListParams(0), signal);
       setTransfers(res.data);
+      setHasMore(res.data.length === PAGE_SIZE);
     },
     5000,
     hasRunning,
   );
-
-  const loadData = async () => {
-    try {
-      const params = statusFilter !== 'all' ? { status: statusFilter } : undefined;
-      const [txRes, connRes] = await Promise.all([
-        transfersAPI.list(params),
-        connectionsAPI.list(),
-      ]);
-      setTransfers(txRes.data);
-      setConnections(connRes.data);
-    } catch {
-      toast.error('Failed to load transfers');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const loadSchemas = async (connId, setter) => {
     if (!connId) return;
@@ -252,14 +296,15 @@ function Transfers() {
     }
   };
 
-  const formatDuration = (start, end) => {
-    if (!start) return '–';
-    const s = new Date(start);
-    const e = end ? new Date(end) : new Date();
-    const diff = Math.floor((e - s) / 1000);
-    if (diff < 60) return `${diff}s`;
-    if (diff < 3600) return `${Math.floor(diff / 60)}m ${diff % 60}s`;
-    return `${Math.floor(diff / 3600)}h ${Math.floor((diff % 3600) / 60)}m`;
+  const deleteTransfer = async (id) => {
+    try {
+      await transfersAPI.delete(id);
+      toast.success('Transfer deleted');
+      setConfirmDelete(null);
+      setTransfers((prev) => prev.filter((item) => item.id !== id));
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Failed to delete transfer');
+    }
   };
 
   if (loading) {
@@ -298,6 +343,7 @@ function Transfers() {
 
   const statusTabs = [
     { id: 'all', label: 'All' },
+    { id: 'pending', label: 'Pending' },
     { id: 'running', label: 'Running' },
     { id: 'completed', label: 'Completed' },
     { id: 'failed', label: 'Failed' },
@@ -428,7 +474,7 @@ function Transfers() {
                             tooltip="View details"
                             icon={<HiOutlineEye aria-hidden="true" />}
                           />
-                          {(tx.status === 'running' || tx.status === 'pending') && (
+                          {tx.status === 'running' || tx.status === 'pending' ? (
                             <Button
                               label={`Cancel transfer of ${tx.source_table}`}
                               variant="ghost"
@@ -438,6 +484,16 @@ function Transfers() {
                               tooltip="Cancel"
                               icon={<HiOutlineStop aria-hidden="true" />}
                             />
+                          ) : (
+                            <Button
+                              label={`Delete transfer of ${tx.source_table}`}
+                              variant="ghost"
+                              size="sm"
+                              isIconOnly
+                              onClick={() => setConfirmDelete(tx)}
+                              tooltip="Delete"
+                              icon={<HiOutlineTrash aria-hidden="true" />}
+                            />
                           )}
                         </div>
                       </td>
@@ -446,6 +502,16 @@ function Transfers() {
                 })}
               </tbody>
             </table>
+            {hasMore && (
+              <div className="mt-4" style={{ display: 'flex', justifyContent: 'center' }}>
+                <Button
+                  label={loadingMore ? 'Loading…' : 'Load more'}
+                  variant="secondary"
+                  isLoading={loadingMore}
+                  onClick={() => loadData({ offset: transfers.length, append: true })}
+                />
+              </div>
+            )}
           </div>
         )}
       </section>
@@ -902,6 +968,34 @@ function Transfers() {
           </p>
           <p className="text-sm text-muted">
             Rows already staged are discarded. The target table is left untouched.
+          </p>
+        </Modal>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {confirmDelete && (
+        <Modal
+          title="Delete transfer"
+          maxWidth="440px"
+          onClose={() => setConfirmDelete(null)}
+          footer={
+            <>
+              <Button label="Keep" variant="secondary" onClick={() => setConfirmDelete(null)} />
+              <Button
+                label="Delete transfer"
+                variant="destructive"
+                onClick={() => deleteTransfer(confirmDelete.id)}
+              />
+            </>
+          }
+        >
+          <p className="text-sm">
+            Delete transfer record for{' '}
+            <span className="font-mono">{confirmDelete.source_table}</span> to{' '}
+            <span className="font-mono">{confirmDelete.target_table}</span>?
+          </p>
+          <p className="text-sm text-muted">
+            Its execution history and logs will be permanently removed.
           </p>
         </Modal>
       )}

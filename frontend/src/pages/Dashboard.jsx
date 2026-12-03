@@ -13,6 +13,7 @@ import { SkeletonBlock, Freshness, EmptyState, InlineError } from '../components
 import { StatusBadge } from '../components/StatusBadge';
 import { Heading } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
+import { formatNumber, formatRelativeTime } from '../utils/format';
 
 const statusBadge = (status) =>
   ({
@@ -24,19 +25,6 @@ const statusBadge = (status) =>
     success: 'badge-success',
     unknown: 'badge-neutral',
   })[status] || 'badge-neutral';
-
-const NUMBER_FMT = new Intl.NumberFormat();
-const DATE_MEDIUM_FMT = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
-
-function formatTime(ts) {
-  if (!ts) return '';
-  const date = new Date(ts);
-  const diff = Date.now() - date;
-  if (diff < 60000) return 'Just now';
-  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
-  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;
-  return DATE_MEDIUM_FMT.format(date);
-}
 
 function Kpi({ label, value, unit, to }) {
   const inner = (
@@ -202,11 +190,13 @@ function Dashboard() {
                 <div key={item.id} className="activity-item">
                   <div className={`activity-dot ${statusBadge(item.status)}`} aria-hidden="true" />
                   <div className="activity-content">
-                    <div className="activity-description">{item.description}</div>
+                    <Link className="activity-description" to={`/transfers/${item.id}`}>
+                      {item.description}
+                    </Link>
                     <div className="activity-meta">
                       <StatusBadge status={item.status} />
                       <time className="activity-time" dateTime={item.timestamp}>
-                        {formatTime(item.timestamp)}
+                        {formatRelativeTime(item.timestamp)}
                       </time>
                     </div>
                   </div>
@@ -260,9 +250,7 @@ function Dashboard() {
         <section className="card mt-6" aria-label="Total rows transferred">
           <div className="row-total">
             <span className="stat-label">Total rows transferred</span>
-            <span className="row-total-value">
-              {NUMBER_FMT.format(stats.total_rows_transferred)}
-            </span>
+            <span className="row-total-value">{formatNumber(stats.total_rows_transferred)}</span>
             <span className="card-subtitle">Across {stats.total_transfers ?? 0} transfers</span>
           </div>
         </section>
