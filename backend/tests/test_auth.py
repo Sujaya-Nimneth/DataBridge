@@ -81,3 +81,24 @@ async def test_refresh_token_cannot_be_used_as_access_token(client, auth_headers
 
     assert response.status_code == 401
     assert "token type" in response.json()["message"].lower()
+
+
+async def test_register_rejects_password_over_72_bytes(client):
+    for password in ("a" * 73, "é" * 37):  # 73 ASCII bytes, 74 UTF-8 bytes
+        response = await client.post(
+            "/api/auth/register",
+            json={
+                "email": "longpw@example.com",
+                "password": password,
+                "full_name": "Long Password",
+            },
+        )
+        assert response.status_code == 422
+
+
+async def test_login_with_over_72_byte_password_returns_401_not_500(client, auth_headers):
+    response = await client.post(
+        "/api/auth/login",
+        json={"email": "tester@example.com", "password": "a" * 100},
+    )
+    assert response.status_code == 401
