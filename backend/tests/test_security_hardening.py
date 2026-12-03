@@ -276,3 +276,45 @@ async def test_admin_endpoints_require_admin_role(client, auth_headers):
     response = await client.get("/api/admin/users", headers=auth_headers)
     assert response.status_code == 403
     assert "Administrator" in response.json()["message"]
+
+
+def test_settings_secret_and_fernet_validation():
+    import pytest
+    from cryptography.fernet import Fernet
+
+    from app.config import DEFAULT_ENCRYPTION_KEY, DEFAULT_SECRET_KEY, Settings
+
+    # Dev allows default Fernet key
+    dev = Settings(
+        DEBUG=True,
+        SECRET_KEY=DEFAULT_SECRET_KEY,
+        ENCRYPTION_KEY=DEFAULT_ENCRYPTION_KEY,
+        _env_file=None,
+    )
+    assert dev.ENCRYPTION_KEY == DEFAULT_ENCRYPTION_KEY
+
+    # Even in debug mode, an invalid non-Fernet key is rejected immediately
+    with pytest.raises(ValueError, match="valid Fernet key"):
+        Settings(
+            DEBUG=True,
+            SECRET_KEY=DEFAULT_SECRET_KEY,
+            ENCRYPTION_KEY="not-a-valid-fernet-key",
+            _env_file=None,
+        )
+
+    # Production rejects default/placeholder secrets
+    with pytest.raises(ValueError, match="placeholder"):
+        Settings(
+            DEBUG=False,
+            SECRET_KEY="a" * 32,
+            ENCRYPTION_KEY=DEFAULT_ENCRYPTION_KEY,
+            _env_file=None,
+        )
+
+    prod = Settings(
+        DEBUG=False,
+        SECRET_KEY="x" * 32,
+        ENCRYPTION_KEY=Fernet.generate_key().decode(),
+        _env_file=None,
+    )
+    assert prod.DEBUG is False

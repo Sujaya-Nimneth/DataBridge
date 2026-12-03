@@ -136,7 +136,7 @@ REDIS_URL=redis://localhost:6379/0
 
 # Security (generate new keys for production!)
 SECRET_KEY=your-secret-key-at-least-32-characters-long
-ENCRYPTION_KEY=your-fernet-encryption-key
+ENCRYPTION_KEY=RGF0YUJyaWRnZS1leGFtcGxlLWtleS1kb250LXVzZSE=
 ```
 
 **Generate secure keys:**
