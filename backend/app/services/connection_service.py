@@ -294,19 +294,18 @@ class ConnectionService:
         key = str(conn.id)
         fingerprint = self._fingerprint(conn)
 
-        cached = engine_cache.get(key, fingerprint)
-        if cached is not None:
-            return cached
-
-        engine = create_engine(
-            self.build_url(conn, sync=True),
-            connect_args=self.connect_args(conn),
-            pool_size=2,
-            max_overflow=2,
-            pool_pre_ping=True,
-            pool_recycle=1800,
+        return engine_cache.get_or_create(
+            key,
+            fingerprint,
+            lambda: create_engine(
+                self.build_url(conn, sync=True),
+                connect_args=self.connect_args(conn),
+                pool_size=2,
+                max_overflow=2,
+                pool_pre_ping=True,
+                pool_recycle=1800,
+            ),
         )
-        return engine_cache.put(key, fingerprint, engine)
 
     @staticmethod
     def invalidate_engine(connection_id: UUID) -> None:

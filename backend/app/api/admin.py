@@ -8,7 +8,7 @@ endpoints give it a real (minimal) surface: platform-wide user visibility.
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -48,19 +48,28 @@ class AdminUserSummary(BaseModel):
 
 @router.get("/users", response_model=list[AdminUserSummary])
 async def list_users(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     _admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    """List all platform users with their connection and transfer counts."""
-    users = (await db.execute(select(User).order_by(User.created_at.asc()))).scalars().all()
+    """List platform users with their connection and transfer counts."""
+    users = (
+        (await db.execute(select(User).order_by(User.created_at.asc()).limit(limit).offset(offset)))
+        .scalars()
+        .all()
+    )
+    if not users:
+        return []
 
+    user_ids = [user.id for user in users]
     connection_counts: dict[UUID, int] = {
         row[0]: row[1]
         for row in (
             await db.execute(
-                select(DatabaseConnection.user_id, func.count(DatabaseConnection.id)).group_by(
-                    DatabaseConnection.user_id
-                )
+                select(DatabaseConnection.user_id, func.count(DatabaseConnection.id))
+                .where(DatabaseConnection.user_id.in_(user_ids))
+                .group_by(DatabaseConnection.user_id)
             )
         ).all()
     }
@@ -68,9 +77,9 @@ async def list_users(
         row[0]: row[1]
         for row in (
             await db.execute(
-                select(TransferJob.user_id, func.count(TransferJob.id)).group_by(
-                    TransferJob.user_id
-                )
+                select(TransferJob.user_id, func.count(TransferJob.id))
+                .where(TransferJob.user_id.in_(user_ids))
+                .group_by(TransferJob.user_id)
             )
         ).all()
     }
