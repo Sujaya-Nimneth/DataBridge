@@ -161,3 +161,77 @@ async def test_invalid_transfer_filter_is_rejected(client, auth_headers):
     )
 
     assert response.status_code == 400
+
+
+async def test_create_transfer_commits_job_before_celery_dispatch(
+    client, auth_headers, session_factory, monkeypatch
+):
+    from types import SimpleNamespace
+    from uuid import UUID
+
+    import anyio.from_thread
+
+    src_resp = await client.post(
+        "/api/connections",
+        json={
+            "name": "SrcConn",
+            "db_type": "postgresql",
+            "host": "localhost",
+            "port": 5432,
+            "database_name": "src",
+            "username": "u",
+            "password": "p",
+        },
+        headers=auth_headers,
+    )
+    tgt_resp = await client.post(
+        "/api/connections",
+        json={
+            "name": "TgtConn",
+            "db_type": "mysql",
+            "host": "localhost",
+            "port": 3306,
+            "database_name": "tgt",
+            "username": "u",
+            "password": "p",
+        },
+        headers=auth_headers,
+    )
+    src_id = src_resp.json()["id"]
+    tgt_id = tgt_resp.json()["id"]
+
+    seen_in_independent_session: list[tuple[str, str]] = []
+
+    async def _check_job_committed(job_id_str: str):
+        async with session_factory() as independent_session:
+            row = (
+                await independent_session.execute(
+                    select(TransferJob).where(TransferJob.id == UUID(job_id_str))
+                )
+            ).scalar_one_or_none()
+            assert row is not None, "TransferJob must be committed before Celery dispatch"
+            seen_in_independent_session.append((str(row.id), row.status.value))
+
+    def fake_delay(job_id_str: str):
+        anyio.from_thread.run(_check_job_committed, job_id_str)
+        return SimpleNamespace(id="celery-task-123")
+
+    monkeypatch.setattr("app.workers.transfer_tasks.execute_transfer.delay", fake_delay)
+
+    response = await client.post(
+        "/api/transfers",
+        json={
+            "source_connection_id": src_id,
+            "source_table": "orders",
+            "target_connection_id": tgt_id,
+            "target_table": "orders_copy",
+        },
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["status"] == "pending"
+    assert body["source_connection_name"] == "SrcConn"
+    assert body["target_connection_name"] == "TgtConn"
+    assert seen_in_independent_session == [(body["id"], "pending")]

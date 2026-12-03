@@ -6,6 +6,7 @@ Dispatches background tasks and tracks progress.
 from datetime import UTC, datetime
 from uuid import UUID
 
+from anyio import to_thread
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,6 +41,8 @@ class TransferService:
 
         source = await self.conn_service.get_connection_model(data.source_connection_id, user_id)
         target = await self.conn_service.get_connection_model(data.target_connection_id, user_id)
+        source_name = source.name
+        target_name = target.name
 
         # Create the transfer job
         job = TransferJob(
@@ -63,31 +66,30 @@ class TransferService:
         log = TransferLog(
             transfer_job_id=job.id,
             level=LogLevel.INFO,
-            message=f"Transfer job created: {source.name} → {target.name}",
+            message=f"Transfer job created: {source_name} → {target_name}",
         )
         self.db.add(log)
-        await self.db.flush()
+        # Commit BEFORE dispatching to Celery so the worker can read the row immediately.
+        await self.db.commit()
 
-        # Dispatch Celery task
+        # Dispatch Celery task (worker transitions PENDING -> RUNNING)
         try:
             from app.workers.transfer_tasks import execute_transfer
 
-            task = execute_transfer.delay(str(job.id))
+            task = await to_thread.run_sync(execute_transfer.delay, str(job.id))
             job.celery_task_id = task.id
-            job.status = TransferStatus.RUNNING
-            job.started_at = datetime.now(UTC)
-            await self.db.flush()
+            await self.db.commit()
         except Exception as e:
-            # If Celery is not available, mark as pending
+            # If Celery is not available, keep as pending and record warning
             log = TransferLog(
                 transfer_job_id=job.id,
                 level=LogLevel.WARNING,
                 message=f"Background worker unavailable, job queued: {str(e)[:200]}",
             )
             self.db.add(log)
-            await self.db.flush()
+            await self.db.commit()
 
-        return self._to_response(job)
+        return self._to_response(job, source_name=source_name, target_name=target_name)
 
     async def list_transfers(
         self,
@@ -189,10 +191,19 @@ class TransferService:
             )
         return job
 
-    def _to_response(self, job: TransferJob, include_progress: bool = False) -> TransferResponse:
-        """Convert model to response using already-loaded connections."""
-        source_name = job.source_connection.name if job.source_connection else None
-        target_name = job.target_connection.name if job.target_connection else None
+    def _to_response(
+        self,
+        job: TransferJob,
+        include_progress: bool = False,
+        *,
+        source_name: str | None = None,
+        target_name: str | None = None,
+    ) -> TransferResponse:
+        """Convert model to response using explicit names or loaded connections."""
+        if source_name is None and job.source_connection:
+            source_name = job.source_connection.name
+        if target_name is None and job.target_connection:
+            target_name = job.target_connection.name
 
         progress = None
         if include_progress and job.status == TransferStatus.RUNNING:
