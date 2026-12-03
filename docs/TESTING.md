@@ -14,15 +14,19 @@
 ## Running the suites
 
 ```bash
+# Quick full-repo check from project root
+make check
+
 # Backend (fastapi services, worker, security, observability)
 cd backend
 pip install -r requirements-dev.txt
-python -m pytest                 # includes coverage gate (>= 70%)
+python -m pytest                 # includes coverage gate (>= 80%)
 
 # Frontend
 cd frontend
-npm install
+npm ci
 npm test                         # vitest + React Testing Library
+npm run theme:check && npm run build && npm run astryx -- doctor --built dist
 ```
 
 ## What lives where
@@ -35,15 +39,15 @@ npm test                         # vitest + React Testing Library
 | `tests/test_engine_cache.py` | Engine reuse, fingerprints, TTL/LRU eviction |
 | `tests/test_api_flows.py` | Monitoring + transfer API flows, cross-tenant 404s |
 | `tests/test_transfer_worker.py` | End-to-end transfer engine: staging, publish, cancel, failure, reaper |
-| `tests/test_security_hardening.py` | Filter/identifier injection, token rotation, rate limits, activation, admin role |
+| `tests/test_discovery.py` | Remote discovery APIs, `_json_safe` edge cases, `scripts.promote_admin` |
+| `tests/test_admin.py` | Admin user listing pagination, role/active mutations, session revocation |
+| `tests/test_security_hardening.py` | Filter/identifier injection, SSRF policy, token rotation, rate limits, activation, admin role |
 | `tests/test_observability.py` | Deep health probes, request IDs |
-| `frontend/src/**/*.test.{js,jsx}` | usePolling, AuthContext, axios interceptors, Login flows, shared state primitives, and the API calls behind the redesigned routes |
+| `frontend/src/**/*.test.{js,jsx}` | usePolling, AuthContext, axios interceptors, ErrorBoundary, Login, Connections, Explorer, Transfers, TransferDetail, Monitoring, Dashboard, AdminUsers |
 
 Frontend checks: `npm test` (Vitest), `npm run lint` (ESLint),
-`npm run format:check` (Prettier), `npm run build` (Vite). The visual
-direction is additionally gated by the app-screen lint/inspector from the
-design-taste-frontend skill (`lint.mjs --app` must report 0 FAIL); see
-[design/DESIGN-SYSTEM.md](../design/DESIGN-SYSTEM.md).
+`npm run format:check` (Prettier), `npm run theme:check`, `npm run build` (Vite),
+and `npm run astryx -- doctor --built dist`.
 
 ## Conventions
 
@@ -53,6 +57,6 @@ design-taste-frontend skill (`lint.mjs --app` must report 0 FAIL); see
   `_create_remote_engine`) to point the task at SQLite files, and
   ATTACHes each file as the alias `public` so the task's
   schema-qualified SQL stays valid.
-- Coverage floor is enforced in `pyproject.toml` (`fail_under = 70`);
+- Coverage floor is enforced in `pyproject.toml` (`fail_under = 80`);
   raise it when you add meaningful coverage, never lower it to make a
   PR pass.

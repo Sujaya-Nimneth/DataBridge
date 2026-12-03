@@ -5,6 +5,65 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Admin user lifecycle endpoints & UI (`PATCH /api/admin/users/{id}`, `POST /api/admin/users/{id}/revoke-sessions`).**
+  Administrators can promote/demote roles, activate/deactivate accounts (which
+  immediately revokes all outstanding refresh tokens), and revoke user sessions
+  from `/admin/users` (with self-demotion/self-deactivation blocked with 400).
+- **Transfer history cleanup (`DELETE /api/transfers/{id}`), pagination, and one-click re-run.**
+  Terminal transfers (`completed`, `failed`, `cancelled`) can be deleted from the
+  list or detail view, `Transfers` adds a `Pending` tab + `Load more` pagination,
+  and `TransferDetail` adds a `Re-run transfer` action that pre-fills the wizard.
+- **Root `Makefile`** (`check`, `test`, `lint`, `format`, `dev`, `demo`) plus expanded
+  discovery/script/admin/page test suites raising the backend coverage floor from
+  70% to **80%**.
+
+### Changed
+
+- **Completed full Astryx migration and retired `frontend/src/index.css`.**
+  Migrated `Dashboard`, `Monitoring`, `Connections`, `Explorer`, `Transfers`,
+  `TransferDetail`, and `ErrorBoundary` onto `@astryxdesign/core` primitives and
+  replaced the legacy stylesheet with a minimal token-backed `frontend/src/app.css`
+  (`@layer reset, astryx-base, astryx-theme, app;`).
+- **Connection deletion preserves transfer history.** Deleting idle connections
+  (`pending`/`running` transfers still block with 409) now succeeds cleanly while
+  preserving `source_connection_name` / `target_connection_name` snapshots on
+  historical `transfer_jobs` (`SET NULL` FKs, Alembic revision `0003`).
+- **Performance & worker reliability.** Batched schema table-count queries,
+  fixed LRU eviction in `EngineCache`, added missing FK/timestamp indexes and
+  `BigInteger` row counters (Alembic revision `0004`), typed monitoring response
+  schemas, added Celery `acks_late`/`reject_on_worker_lost`, and added scheduled
+  expired refresh-token cleanup.
+
+### Fixed
+
+- **Auth, transfers, monitoring, and explorer correctness fixes.** Added single-flight
+  401 token refresh lock, real server-side logout revocation, email normalization,
+  bcrypt 72-byte length guard, commit-before-Celery dispatch, PostgreSQL-to-MySQL
+  JSONB/ARRAY/UUID serialization and TEXT PK chunking, UTC-safe 7-day Monitoring
+  buckets, `"All time"` status distribution label, and inline failed connection
+  test messages.
+- **Node 22 alignment & security dependencies.** Updated Dockerfiles, Compose dev
+  config, and CI to Node 22; patched frontend `cross-spawn` / `react-router`
+  advisories (`npm audit --audit-level=high` clean).
+
+### Security (Audit Hardening)
+
+- **Configurable SSRF protection** on remote database connections (`app/network_safety.py`):
+  always blocks link-local cloud metadata (`169.254.0.0/16`, `fe80::/10`,
+  `metadata.google.internal`) and blocks private/loopback hosts + DataBridge's own
+  database/Redis in production unless `ALLOW_PRIVATE_NETWORK_HOSTS=true` or listed
+  in `ALLOWED_INTERNAL_HOSTS`.
+- **SQL filter & session safety.** Parenthesized WHERE validation (`sql_utils.py`),
+  read-only transactions, and `REMOTE_QUERY_TIMEOUT_MS` session timeouts for
+  discovery/preview/source reads.
+- **Proxy-aware Redis rate limiting & CSP.** `TRUSTED_PROXY_IPS`-validated forwarded
+  headers for IP throttling (`app/rate_limit.py`) and hardened security/CSP headers
+  in `frontend/nginx.conf`.
+
+## [1.0.0-rc1] - Astryx Adoption & Design Terminal Refresh
+
 ### Changed
 
 - **React 19, React Router v7, and Astryx component migration (`Data Terminal`).**

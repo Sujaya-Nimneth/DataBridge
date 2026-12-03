@@ -100,7 +100,7 @@ serves). All views show the current Data Terminal design system.
 - **Build Tool**: Vite 6
 - **Routing**: React Router v7
 - **HTTP Client**: Axios (with JWT interceptors)
-- **Styling**: Component-scoped CSS with three-layer design tokens (`tokens.css` / custom properties)
+- **Styling**: `@astryxdesign/core` primitives + custom `defineTheme` build (`databridge.ts`) and token-backed `app.css`
 - **Notifications**: react-hot-toast
 - **Icons**: react-icons
 
@@ -223,17 +223,20 @@ npm run dev
 ### Tests and quality gates
 
 ```bash
-# Backend: 82 tests incl. the end-to-end transfer engine, with a
-# coverage gate (>= 70%), plus ruff and mypy
+# Run everything (ruff, mypy, pytest >= 80% cov, eslint, prettier, vitest, theme:check, vite build, astryx doctor)
+make check
+
+# Backend: pytest + coverage gate (>= 80%), plus ruff and mypy
 cd backend
 python -m pytest
-ruff check . && ruff format --check .
+ruff check app tests scripts && ruff format --check app tests scripts
 mypy app
 
-# Frontend: Vitest + React Testing Library, ESLint and Prettier
+# Frontend: Vitest + React Testing Library, ESLint, Prettier, theme & build
 cd frontend
 npm test
 npm run lint && npm run format:check
+npm run theme:check && npm run build
 ```
 
 See [docs/TESTING.md](docs/TESTING.md) for what each suite covers.
