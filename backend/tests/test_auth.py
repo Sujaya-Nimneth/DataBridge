@@ -102,3 +102,72 @@ async def test_login_with_over_72_byte_password_returns_401_not_500(client, auth
         json={"email": "tester@example.com", "password": "a" * 100},
     )
     assert response.status_code == 401
+
+
+async def test_email_normalization_prevents_case_duplicates_and_allows_case_insensitive_login(
+    client,
+):
+    reg1 = await client.post(
+        "/api/auth/register",
+        json={
+            "email": "Alice.Smith@Example.COM",
+            "password": "supersecret123",
+            "full_name": "  Alice Smith  ",
+        },
+    )
+    assert reg1.status_code == 201
+    assert reg1.json()["user"]["email"] == "alice.smith@example.com"
+    assert reg1.json()["user"]["full_name"] == "Alice Smith"
+
+    reg2 = await client.post(
+        "/api/auth/register",
+        json={
+            "email": "alice.smith@example.com",
+            "password": "supersecret123",
+            "full_name": "Alice Duplicate",
+        },
+    )
+    assert reg2.status_code == 409
+
+    login_res = await client.post(
+        "/api/auth/login",
+        json={"email": "ALICE.SMITH@example.com", "password": "supersecret123"},
+    )
+    assert login_res.status_code == 200
+
+
+async def test_refresh_token_with_malformed_sub_returns_401_not_500(client, session_factory):
+    from datetime import UTC, datetime, timedelta
+
+    from app.models.refresh_token import RefreshToken
+    from app.models.user import User
+    from app.security import create_refresh_token, decode_token
+
+    reg = await client.post(
+        "/api/auth/register",
+        json={
+            "email": "malformed@example.com",
+            "password": "supersecret123",
+            "full_name": "Malformed Sub",
+        },
+    )
+    user_id = reg.json()["user"]["id"]
+    bad_refresh = create_refresh_token({"sub": "not-a-uuid"})
+    jti = decode_token(bad_refresh)["jti"]
+
+    async with session_factory() as session:
+        from uuid import UUID
+
+        user = await session.get(User, UUID(user_id))
+        assert user is not None
+        session.add(
+            RefreshToken(
+                jti=jti,
+                user_id=user.id,
+                expires_at=datetime.now(UTC) + timedelta(days=1),
+            )
+        )
+        await session.commit()
+
+    res = await client.post("/api/auth/refresh", json={"refresh_token": bad_refresh})
+    assert res.status_code == 401

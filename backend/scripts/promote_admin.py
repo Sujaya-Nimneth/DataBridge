@@ -20,27 +20,28 @@ from app.config import settings
 
 
 def promote(email: str) -> int:
+    normalized = email.strip().lower()
     engine = create_engine(settings.DATABASE_SYNC_URL)
     try:
         with engine.begin() as conn:
             result = conn.execute(
                 text(
                     "UPDATE users SET role = 'admin', updated_at = :now "
-                    "WHERE email = :email AND role <> 'admin'"
+                    "WHERE LOWER(email) = :email AND role <> 'admin'"
                 ),
-                {"email": email, "now": datetime.now(UTC)},
+                {"email": normalized, "now": datetime.now(UTC)},
             )
             if result.rowcount == 0:
                 already = conn.execute(
-                    text("SELECT 1 FROM users WHERE email = :email AND role = 'admin'"),
-                    {"email": email},
+                    text("SELECT 1 FROM users WHERE LOWER(email) = :email AND role = 'admin'"),
+                    {"email": normalized},
                 ).scalar()
                 if already:
-                    print(f"{email} is already an admin")
+                    print(f"{normalized} is already an admin")
                     return 0
-                print(f"No user found with email {email!r}")
+                print(f"No user found with email {normalized!r}")
                 return 1
-        print(f"Promoted {email} to admin")
+        print(f"Promoted {normalized} to admin")
         return 0
     finally:
         engine.dispose()

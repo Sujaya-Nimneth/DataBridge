@@ -15,6 +15,23 @@ class UserCreate(BaseModel):
     password: str = Field(..., min_length=8, max_length=72)
     full_name: str = Field(..., min_length=1, max_length=255)
 
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        """Trim and lowercase email addresses for case-insensitive matching."""
+        return value.strip().lower() if isinstance(value, str) else value
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def validate_full_name(cls, value: str) -> str:
+        """Trim whitespace and reject blank names."""
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                raise ValueError("Full name cannot be blank")
+            return stripped
+        return value
+
     @field_validator("password")
     @classmethod
     def validate_password_bytes(cls, value: str) -> str:
@@ -29,6 +46,12 @@ class UserLogin(BaseModel):
 
     email: EmailStr
     password: str
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        """Trim and lowercase email addresses for case-insensitive login."""
+        return value.strip().lower() if isinstance(value, str) else value
 
 
 class UserResponse(BaseModel):
