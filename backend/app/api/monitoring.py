@@ -7,13 +7,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models.user import User
+from app.schemas.monitoring import (
+    ActivityItemResponse,
+    ConnectionStatusResponse,
+    DashboardStatsResponse,
+    MetricsResponse,
+)
 from app.security import get_current_user
 from app.services.monitoring_service import MonitoringService
 
 router = APIRouter(prefix="/monitoring", tags=["Monitoring"])
 
 
-@router.get("/dashboard")
+@router.get("/dashboard", response_model=DashboardStatsResponse)
 async def get_dashboard(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -28,7 +34,7 @@ async def get_dashboard(
     return await service.get_dashboard_stats(current_user.id)
 
 
-@router.get("/connections/status")
+@router.get("/connections/status", response_model=list[ConnectionStatusResponse])
 async def get_connection_statuses(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -38,7 +44,7 @@ async def get_connection_statuses(
     return await service.get_connection_statuses(current_user.id)
 
 
-@router.get("/activity")
+@router.get("/activity", response_model=list[ActivityItemResponse])
 async def get_recent_activity(
     limit: int = Query(20, ge=1, le=100),
     current_user: User = Depends(get_current_user),
@@ -53,7 +59,7 @@ async def get_recent_activity(
     return await service.get_recent_activity(current_user.id, limit)
 
 
-@router.get("/metrics")
+@router.get("/metrics", response_model=MetricsResponse)
 async def get_metrics(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
